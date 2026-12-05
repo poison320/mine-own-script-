@@ -62,12 +62,22 @@ DestroyOldUI()
 task.wait(0.25)
 _G.FarmLoopRunning = false
 
+-- Kill a fast-attack loop left over from a previous run. The token check
+-- stops the current version instantly; the wait covers older builds that
+-- only watched _G.FastAttackEnabled and could be sitting in a 0.4s delay.
+_G.__AuraLoopToken = nil
+_G.__AuraLoopRunning = false
+task.wait(0.6)
+
 --========================================================--
 --  Safe defaults first (so nothing reads nil if the UI fires
 --  a callback while it is still being built).
 --========================================================--
 _G.SelectedWeapon = _G.SelectedWeapon or "Melee"
-_G.FastAttackEnabled = false
+-- Fast Attack is on by default now. The loop is started after the combat
+-- helpers are defined (near the bottom) so it never runs with nil functions.
+_G.FastAttackEnabled = true
+_G.SkillSafeFastAttack = true
 _G.AuraRange = _G.AuraRange or 25
 _G.AttackPlayers = false
 _G.FarmMethod = _G.FarmMethod or "Hover"
@@ -168,12 +178,44 @@ local SettingsTab = Window:MakeTab({"Settings", "settings"})
 
 SettingsTab:AddToggle({
     Name = "Fast Attack",
-    Default = false,
+    Description = "Server-side hit aura. On by default.",
+    Default = true,
     Callback = function(Value)
         _G.FastAttackEnabled = Value
-        if Value and type(AuraAttackLoop) == "function" then
-            task.spawn(AuraAttackLoop)
+        if Value then
+            task.spawn(function()
+                -- Let a loop that is still winding down release its guard.
+                for _ = 1, 10 do
+                    if not _G.__AuraLoopRunning then break end
+                    task.wait(0.1)
+                end
+                if _G.FastAttackEnabled and type(AuraAttackLoop) == "function" then
+                    pcall(AuraAttackLoop)
+                end
+            end)
+        else
+            -- Stop the old loop now and clear the M1 hold flag a previous
+            -- fast-attack pass may have left on the tool, otherwise skills
+            -- stay locked until reset.
+            _G.__AuraLoopToken = nil
+            _G.__AuraLoopRunning = false
+            pcall(function()
+                local lp = game:GetService("Players").LocalPlayer
+                local char = lp and lp.Character
+                local tool = char and char:FindFirstChildOfClass("Tool")
+                local holding = tool and tool:FindFirstChild("Holding")
+                if holding and holding:IsA("BoolValue") then holding.Value = false end
+            end)
         end
+    end
+})
+
+SettingsTab:AddToggle({
+    Name = "Skill-Safe Fast Attack",
+    Description = "Pauses the hit aura for a moment when you press Z / X / C / V / F",
+    Default = true,
+    Callback = function(Value)
+        _G.SkillSafeFastAttack = Value
     end
 })
 
@@ -280,6 +322,52 @@ local CommF = Remotes:WaitForChild("CommF_")
 local NetFolder = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
 local RegisterHitRemote = NetFolder:WaitForChild("RE/RegisterHit")
 local RegisterAttackRemote = NetFolder:WaitForChild("RE/RegisterAttack")
+
+--========================================================--
+--  Skill guard
+--  The fast-attack loop used to fire the tool's M1 remote every
+--  frame. Blox Fruits treats that as "holding attack", so Z / X / C
+--  (skills) were silently ignored and only a reset fixed it.
+--  We now:
+--    * never keep Holding = true,
+--    * skip every attack call for a short window after a skill key,
+--    * and drop the tool M1 remote while fast attack is enabled
+--      (RegisterHit alone is enough, exactly like the reference).
+--========================================================--
+local UserInputService = game:GetService("UserInputService")
+local SkillKeys = {
+    [Enum.KeyCode.Z] = true,
+    [Enum.KeyCode.X] = true,
+    [Enum.KeyCode.C] = true,
+    [Enum.KeyCode.V] = true,
+    [Enum.KeyCode.F] = true,
+}
+_G.__SkillCastUntil = _G.__SkillCastUntil or 0
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if SkillKeys[input.KeyCode] then
+        -- Long enough for the skill to start, short enough that farming
+        -- resumes right away if you were only tapping a skill.
+        _G.__SkillCastUntil = os.clock() + 0.6
+        -- The farm hover pins the character with PlatformStand. While that
+        -- is on, Blox Fruits often ignores tool skills, so release it for
+        -- the cast (the hover CFrame still keeps you in place).
+        pcall(function()
+            local char = LocalPlayer and LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                hum.PlatformStand = false
+                hum.AutoRotate = true
+            end
+        end)
+    end
+end)
+
+local function IsCastingSkill()
+    if _G.SkillSafeFastAttack == false then return false end
+    return os.clock() < (_G.__SkillCastUntil or 0)
+end
 
 --========================================================--
 --  Which sea are we in? (same PlaceIds the game uses)
@@ -665,6 +753,17 @@ local function GetEquippedTool()
     return nil
 end
 
+-- Fruit tools are named after the fruit ("Dough-Dough", "Kitsune-Kitsune"),
+-- not "...fruit", so they are identified by their EatRemote / OriginalName
+-- attribute instead. Shared by EquipWeapon and the mastery farm.
+local function IsFruitTool(tool)
+    if not tool or not tool:IsA("Tool") then return false end
+    if tool:FindFirstChild("EatRemote", true) then return true end
+    if tool:GetAttribute("OriginalName") ~= nil then return true end
+    if tool.ToolTip == "Blox Fruit" then return true end
+    return tool.Name:lower():find("fruit") ~= nil
+end
+
 local function EquipWeapon(weaponType)
     local player = LocalPlayer
     local backpack = player:FindFirstChild("Backpack")
@@ -677,7 +776,7 @@ local function EquipWeapon(weaponType)
         local ok = (weaponType == "Melee" and (n:find("combat") or n:find("melee") or n:find("fist") or n:find("buso")))
             or (weaponType == "Sword" and (n:find("sword") or n:find("cutlass") or n:find("saber") or n:find("katana") or n:find("blade") or n:find("trident")))
             or (weaponType == "Gun" and (n:find("gun") or n:find("pistol") or n:find("flintlock") or n:find("bazooka")))
-            or (weaponType == "Blox Fruit" and n:find("fruit"))
+            or (weaponType == "Blox Fruit" and IsFruitTool(already))
         if ok then return already end
     end
 
@@ -687,7 +786,7 @@ local function EquipWeapon(weaponType)
             if (weaponType == "Melee" and (name:find("combat") or name:find("melee") or name:find("fist") or name:find("buso")))
             or (weaponType == "Sword" and (name:find("sword") or name:find("cutlass") or name:find("saber") or name:find("katana") or name:find("blade") or name:find("trident")))
             or (weaponType == "Gun" and (name:find("gun") or name:find("pistol") or name:find("flintlock") or name:find("bazooka")))
-            or (weaponType == "Blox Fruit" and name:find("fruit")) then
+            or (weaponType == "Blox Fruit" and IsFruitTool(tool)) then
                 tool.Parent = character
                 return tool
             end
@@ -1095,6 +1194,9 @@ end
 
 local function AttackTarget(target, skipAttackRemote, others)
     if not target or not target.Parent then return false end
+    -- Let skills cast cleanly: while the player is using Z/X/C/V/F, do not
+    -- spam hit remotes (that is what made the skills look "broken").
+    if IsCastingSkill() then return false end
     local humanoid = target:FindFirstChildOfClass("Humanoid")
     local hrp = target:FindFirstChild("HumanoidRootPart")
     if not humanoid or not hrp or humanoid.Health <= 0 then return false end
@@ -1127,17 +1229,24 @@ local function AttackTarget(target, skipAttackRemote, others)
     end
 
     if RegisterAttackRemote and not skipAttackRemote then
-        RegisterAttackRemote:FireServer(0.5, 1)
+        -- Reference fast attack uses 0; the old 0.5/1 pair could leave
+        -- Blox Fruits in an "attacking" state that swallowed skills.
+        if _G.FastAttackEnabled then
+            RegisterAttackRemote:FireServer(0)
+        else
+            RegisterAttackRemote:FireServer(0.5, 1)
+        end
     end
 
     if tool then
-        local remoteEvent = tool:FindFirstChild("RemoteEvent")
+        -- Damage is done by RegisterHit above, exactly like the reference
+        -- fast attack. The old code also fired the tool's own "Attack"
+        -- remote with Holding = true, which is what put the weapon into a
+        -- permanent "holding M1" state and made Z / X / C unresponsive.
+        -- Never touch the tool remote; only make sure no stale hold is left.
         local holding = tool:FindFirstChild("Holding")
-        local mousePos = tool:FindFirstChild("MousePos")
-        if remoteEvent and holding and mousePos then
-            if holding:IsA("BoolValue") then holding.Value = true end
-            if mousePos:IsA("Vector3Value") then mousePos.Value = hrp.Position end
-            remoteEvent:FireServer("Attack", hrp.Position)
+        if holding and holding:IsA("BoolValue") and holding.Value then
+            holding.Value = false
         end
     end
 
@@ -1188,14 +1297,17 @@ local function AttackNearbyEnemies(primary, limit)
 end
 
 function AuraAttackLoop()
-    if AuraLoopRunning then return end
-    AuraLoopRunning = true
+    if _G.__AuraLoopRunning then return end
+    _G.__AuraLoopRunning = true
+    local token = {}
+    _G.__AuraLoopToken = token
     print("[FastAttack] Started")
-    while _G.FastAttackEnabled do
+    while _G.FastAttackEnabled and _G.__AuraLoopToken == token do
         -- While the level farm is running, KillTarget already attacks at
         -- AttackDelay. Running both would double the remote spam for no
         -- extra damage, so the aura only works when farming is off.
-        if IsAlive() and not _G.AutoFarmLevel and not _G.AutoFarmNearest and not _G.__BossFarmActive then
+        if IsAlive() and not IsCastingSkill()
+            and not _G.AutoFarmLevel and not _G.AutoFarmNearest and not _G.__BossFarmActive then
             local targets = GetNearbyTargets()
             if #targets > 0 then
                 AttackNearbyEnemies(targets[1].model, 8)
@@ -1203,7 +1315,10 @@ function AuraAttackLoop()
         end
         task.wait(math.max(_G.AttackDelay or 0.1, 0.05))
     end
-    AuraLoopRunning = false
+    if _G.__AuraLoopToken == token then
+        _G.__AuraLoopToken = nil
+        _G.__AuraLoopRunning = false
+    end
     print("[FastAttack] Stopped")
 end
 
@@ -2992,14 +3107,23 @@ do
 
     local function StoreBackpackFruits()
         local bp = LocalPlayer:FindFirstChild("Backpack")
-        if not bp then return end
-        for _, tool in ipairs(bp:GetChildren()) do
-            if tool:IsA("Tool") and tool:FindFirstChild("EatRemote", true) then
-                local original = tool:GetAttribute("OriginalName") or tool.Name
-                local ok, res = pcall(function()
-                    return CommF:InvokeServer("StoreFruit", original, tool)
-                end)
-                if ok then stats.stored = stats.stored + 1 end
+        local char = LocalPlayer.Character
+        -- Blox Fruits stores fruits from the backpack AND the equipped
+        -- fruit (Character). Missing the equipped one left fruits behind.
+        local containers = {}
+        if bp then containers[#containers + 1] = bp end
+        if char then containers[#containers + 1] = char end
+        for _, container in ipairs(containers) do
+            if container then
+                for _, tool in ipairs(container:GetChildren()) do
+                    if tool:IsA("Tool") and tool:FindFirstChild("EatRemote", true) then
+                        local original = tool:GetAttribute("OriginalName") or tool.Name
+                        local ok = pcall(function()
+                            return CommF:InvokeServer("StoreFruit", original, tool)
+                        end)
+                        if ok then stats.stored = stats.stored + 1 end
+                    end
+                end
             end
         end
     end
@@ -3051,7 +3175,7 @@ do
             local handle = fruit:FindFirstChild("Handle")
             if handle and not (failedUntil[fruit] and failedUntil[fruit] > now) then
                 local d = (handle.Position - hrp.Position).Magnitude
-                if d < bestDist then
+                if d < bestDist and d <= (_G.XFruitRange or 6000) then
                     best, bestDist = fruit, d
                 end
             end
@@ -3090,6 +3214,23 @@ do
             if not fruit.Parent then break end
         end
 
+        -- Blox Fruits pickup logic: the fruit is picked up when its Handle
+        -- touches the player. The tween can stop a few studs short, so we
+        -- finish by pulling the Handle onto the player for a few frames.
+        if fruit.Parent then
+            local handle = fruit:FindFirstChild("Handle")
+            hrp = GetHumanoidRootPart()
+            if handle and hrp then
+                for _ = 1, 6 do
+                    if not fruit.Parent or not _G.AutoCollectFruit then break end
+                    pcall(function() handle.CFrame = hrp.CFrame end)
+                    task.wait(0.05)
+                    hrp = GetHumanoidRootPart()
+                    if not hrp then break end
+                end
+            end
+        end
+
         if fruit.Parent then
             -- Could not reach it (stuck / blocked): skip it for a while.
             failedUntil[fruit] = os.clock() + 20
@@ -3115,7 +3256,9 @@ do
     task.spawn(function()
         while _G.__FruitGen == gen do
             task.wait(0.5)
-            if _G.AutoCollectFruit and not _G.__BossFarmActive then
+            local farmOn = _G.AutoFarmLevel or _G.AutoFarmNearest or _G.__BossFarmActive
+            if _G.AutoCollectFruit and not _G.__BossFarmActive
+                and (not _G.XFruitOnlyFarm or farmOn) then
                 local ok, err = pcall(CollectOne)
                 if not ok then
                     _G.__FruitBusy = false
@@ -3130,6 +3273,315 @@ do
         while _G.__FruitGen == gen do
             RefreshStatus()
             task.wait(2)
+        end
+    end)
+end
+
+--========================================================--
+--  Fruit tab - extra Blox Fruits logic
+--  Ported from the reference script's fruit section:
+--    * Auto Tween to Fruit with a max distance and "only while
+--      farming" option (uses Redz TravelTo, never raw teleports);
+--    * Fruit Spawn Notifications;
+--    * Auto Drop Fruit (EatRemote -> Drop);
+--    * Fruit Shop Sniper (PurchaseRawFruit);
+--    * Fruit Stock Checker / "notify when in stock".
+--  The original Random / Store / Collect toggles above stay as-is and
+--  now also use the same fruit-name list / pickup logic.
+--========================================================--
+do
+    local gen = _G.__FruitGen
+    local Backpack = LocalPlayer:FindFirstChild("Backpack")
+
+    local FruitNames = {
+        "Rocket", "Spin", "Blade", "Spring", "Bomb", "Smoke", "Spike",
+        "Flame", "Falcon", "Ice", "Sand", "Dark", "Diamond", "Light",
+        "Rubber", "Barrier", "Magma", "Door", "Buddha", "Love", "Spider",
+        "Sound", "Phoenix", "Portal", "Rumble", "Pain", "Blizzard",
+        "Gravity", "Mammoth", "T-Rex", "Dough", "Shadow", "Venom",
+        "Control", "Spirit", "Gas", "Leopard", "Yeti", "Kitsune",
+        "Dragon", "Creation", "Eagle", "Ghost", "Lightning", "Quake",
+    }
+    local FruitNameSet = {}
+    for _, name in ipairs(FruitNames) do
+        FruitNameSet[name] = true
+        FruitNameSet[name .. "-" .. name] = true
+    end
+
+    local function IsFruit(obj)
+        if not obj or not obj:IsA("Tool") or not obj.Parent then return false end
+        if not obj:FindFirstChild("Handle") then return false end
+        if obj:GetAttribute("OriginalName") then return true end
+        if obj:FindFirstChild("EatRemote") then return true end
+        if obj.ToolTip == "Blox Fruit" then return true end
+        local name = tostring(obj.Name)
+        if name:lower():find("fruit") then return true end
+        return FruitNameSet[name] == true
+    end
+
+    local function AllFruits()
+        local list = {}
+        local function scan(folder)
+            if not folder then return end
+            for _, obj in ipairs(folder:GetChildren()) do
+                if IsFruit(obj) then list[#list + 1] = obj end
+            end
+        end
+        scan(Workspace)
+        scan(Workspace:FindFirstChild("Fruits"))
+        return list
+    end
+
+    local function FormatNumber(num)
+        local formatted = tostring(num or 0)
+        while true do
+            local k
+            formatted, k = formatted:gsub("^(-?%d+)(%d%d%d)", "%1,%2")
+            if k == 0 then break end
+        end
+        return formatted
+    end
+
+    FruitTab:AddSection("Auto Tween / Notifications")
+
+    _G.XFruitRange = _G.XFruitRange or 6000
+
+    FruitTab:AddSlider({
+        Name = "Max Fruit Distance",
+        Default = 6000,
+        Min = 200,
+        Max = 20000,
+        Callback = function(Value)
+            _G.XFruitRange = Value
+        end
+    })
+
+    FruitTab:AddToggle({
+        Name = "Only While Farming",
+        Description = "Only chase fruit while the level/nearest farm is running",
+        Default = false,
+        Callback = function(Value)
+            _G.XFruitOnlyFarm = Value
+        end
+    })
+
+    FruitTab:AddToggle({
+        Name = "Fruit Spawn Notifications",
+        Description = "Shows a notification when a fruit spawns in the server",
+        Default = true,
+        Callback = function(Value)
+            _G.XFruitNotify = Value
+        end
+    })
+
+    local FruitNotifyEnabled = _G.XFruitNotify ~= false
+    _G.XFruitNotify = FruitNotifyEnabled
+
+    -- Watch workspace for newly spawned fruit. Existing fruit is marked at
+    -- startup so the first scan does not spam 30 notifications.
+    task.spawn(function()
+        local seen = setmetatable({}, {__mode = "k"})
+        task.wait(2)
+        for _, fruit in ipairs(AllFruits()) do seen[fruit] = true end
+        while _G.__FruitGen == gen do
+            task.wait(1)
+            if _G.XFruitNotify then
+                for _, fruit in ipairs(AllFruits()) do
+                    if not seen[fruit] then
+                        seen[fruit] = true
+                        local msg = tostring(fruit.Name) .. " has spawned in the server!"
+                        pcall(function()
+                            game.StarterGui:SetCore("SendNotification", {
+                                Title = "Fruit Spawned!",
+                                Text = msg,
+                                Duration = 8,
+                            })
+                        end)
+                        Notify("Fruit Spawned!", msg)
+                    end
+                end
+            end
+        end
+    end)
+
+    FruitTab:AddSection("Drop")
+
+    local function DropFruits()
+        local char = GetCharacter()
+        local hum = GetHumanoid()
+        if not char or not hum then return end
+        -- The eat/drop prompt hides the tool and blocks the next equip, so
+        -- close it first (same trick as the reference DropFruits).
+        pcall(function()
+            local gui = LocalPlayer:FindFirstChild("PlayerGui")
+            local main = gui and gui:FindFirstChild("Main")
+            local dialogue = main and main:FindFirstChild("Dialogue")
+            if dialogue and dialogue:IsA("GuiObject") then
+                dialogue.Visible = false
+            end
+        end)
+        local containers = {}
+        local bp = LocalPlayer:FindFirstChild("Backpack")
+        if bp then containers[#containers + 1] = bp end
+        if char then containers[#containers + 1] = char end
+        for _, container in ipairs(containers) do
+            if container then
+                for _, tool in ipairs(container:GetChildren()) do
+                    if IsFruit(tool) then
+                        local eat = tool:FindFirstChild("EatRemote", true)
+                        if eat and tool.Parent ~= char then
+                            pcall(function() hum:EquipTool(tool) end)
+                            task.wait(0.12)
+                        end
+                        local live = char:FindFirstChild(tool.Name) or tool
+                        local liveEat = live and live:FindFirstChild("EatRemote", true)
+                        if liveEat then
+                            pcall(function() liveEat:InvokeServer("Drop") end)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    FruitTab:AddToggle({
+        Name = "Auto Drop Fruit",
+        Description = "Drops every fruit in the backpack / equipped fruit",
+        Default = false,
+        Callback = function(Value)
+            _G.XAutoDropFruit = Value
+        end
+    })
+
+    task.spawn(function()
+        while _G.__FruitGen == gen do
+            task.wait(1)
+            if _G.XAutoDropFruit then
+                pcall(DropFruits)
+            end
+        end
+    end)
+
+    FruitTab:AddSection("Fruit Shop Sniper")
+
+    local FruitList = {
+        "Rocket-Rocket", "Spin-Spin", "Blade-Blade", "Spring-Spring",
+        "Bomb-Bomb", "Smoke-Smoke", "Spike-Spike", "Flame-Flame",
+        "Ice-Ice", "Sand-Sand", "Dark-Dark", "Eagle-Eagle",
+        "Diamond-Diamond", "Light-Light", "Rubber-Rubber", "Ghost-Ghost",
+        "Magma-Magma", "Quake-Quake", "Buddha-Buddha", "Love-Love",
+        "Creation-Creation", "Spider-Spider", "Sound-Sound",
+        "Phoenix-Phoenix", "Portal-Portal", "Lightning-Lightning",
+        "Pain-Pain", "Blizzard-Blizzard", "Gravity-Gravity",
+        "T-Rex-T-Rex", "Mammoth-Mammoth", "Dough-Dough",
+        "Shadow-Shadow", "Venom-Venom", "Gas-Gas", "Control-Control",
+        "Spirit-Spirit", "Leopard-Leopard", "Yeti-Yeti",
+        "Kitsune-Kitsune", "Dragon-Dragon",
+    }
+
+    _G.XSelectBuyFruit = _G.XSelectBuyFruit or "Dough-Dough"
+
+    FruitTab:AddDropdown({
+        Name = "Select Fruit to Buy",
+        Options = FruitList,
+        Default = "Dough-Dough",
+        Callback = function(Value)
+            _G.XSelectBuyFruit = Value
+        end
+    })
+
+    FruitTab:AddToggle({
+        Name = "Auto Buy Fruit (Shop Sniper)",
+        Description = "Buys the selected fruit from the advanced stock",
+        Default = false,
+        Callback = function(Value)
+            _G.XAutoBuyFruitSniper = Value
+        end
+    })
+
+    task.spawn(function()
+        while _G.__FruitGen == gen do
+            task.wait(1)
+            if _G.XAutoBuyFruitSniper and _G.XSelectBuyFruit then
+                pcall(function()
+                    CommF:InvokeServer("GetFruits")
+                    CommF:InvokeServer("PurchaseRawFruit", _G.XSelectBuyFruit)
+                end)
+            end
+        end
+    end)
+
+    FruitTab:AddSection("Fruit Stock Checker")
+
+    _G.XCheckFruit = _G.XCheckFruit or "Dough-Dough"
+    local FruitCheckResult = FruitTab:AddParagraph({
+        Title = "Selected Fruit Stock",
+        Desc = "Select a fruit to check"
+    })
+
+    FruitTab:AddDropdown({
+        Name = "Select Fruit to Check",
+        Options = FruitList,
+        Default = "Dough-Dough",
+        Callback = function(Value)
+            _G.XCheckFruit = Value
+        end
+    })
+
+    local function CheckSpecificFruit(fruitName)
+        local ok, stock = pcall(function()
+            return CommF:InvokeServer("GetFruits", true)
+        end)
+        if not (ok and type(stock) == "table") then
+            ok, stock = pcall(function() return CommF:InvokeServer("GetFruits") end)
+        end
+        if ok and type(stock) == "table" then
+            for _, fruit in pairs(stock) do
+                if type(fruit) == "table" and fruit.Name == fruitName and fruit.OnSale then
+                    return true, fruit.Price
+                end
+            end
+        end
+        return false, nil
+    end
+
+    FruitTab:AddButton({
+        Name = "Check Selected Fruit",
+        Callback = function()
+            pcall(function()
+                local inStock, price = CheckSpecificFruit(_G.XCheckFruit)
+                if inStock then
+                    FruitCheckResult:Set("Selected Fruit Stock",
+                        tostring(_G.XCheckFruit) .. " is in stock! Price: $" .. FormatNumber(price))
+                else
+                    FruitCheckResult:Set("Selected Fruit Stock",
+                        tostring(_G.XCheckFruit) .. " is not in stock.")
+                end
+            end)
+        end
+    })
+
+    FruitTab:AddToggle({
+        Name = "Auto Notify when Fruit in Stock",
+        Default = false,
+        Callback = function(Value)
+            _G.XAutoNotifyFruit = Value
+        end
+    })
+
+    task.spawn(function()
+        while _G.__FruitGen == gen do
+            task.wait(30)
+            if _G.XAutoNotifyFruit and _G.XCheckFruit then
+                pcall(function()
+                    local inStock, price = CheckSpecificFruit(_G.XCheckFruit)
+                    if inStock then
+                        local msg = tostring(_G.XCheckFruit) .. " is now in stock! Price: $" .. FormatNumber(price)
+                        FruitCheckResult:Set("Selected Fruit Stock", msg)
+                        Notify("Fruit Stock Alert!", msg)
+                    end
+                end)
+            end
         end
     end)
 end
@@ -7740,3 +8192,862 @@ print("[Extras] Extra tabs loaded.")
 end
 
 LoadExtras()
+
+--========================================================--
+--  REMAINING FEATURES
+--  Everything below is additive. It fills the gaps that were
+--  still left from the reference Blox Fruits menu while using
+--  Redz Hub's own helpers:
+--    * movement always uses TravelTo (the smooth tween),
+--    * combat always uses AttackTarget / AttackNearbyEnemies
+--      (the same path Fast Attack uses),
+--    * each loop has its own generation + token guard so
+--      re-running the script cannot stack loops.
+--========================================================--
+local function LoadRemainingFeatures()
+    _G.__MoreGen = (_G.__MoreGen or 0) + 1
+    local gen = _G.__MoreGen
+
+    -- Reset flags owned by this block so a previous run cannot leave
+    -- something running after its UI was destroyed.
+    for _, flag in ipairs({
+        "XBodyClip", "XMastery", "XMasteryAllSword", "XGunAura",
+        "XAutoClickGun", "XAutoSaber", "XSoulReaper", "XPray",
+        "XTryLuck", "XChestCollect", "XBerryCollect", "XFactoryRaid",
+        "XPirateRaid", "XWhiteScreen", "XRTXMode", "XSpamJoin",
+        "XAutoDropFruit", "XAutoBuyFruitSniper", "XAutoNotifyFruit",
+        "XAutoGunSkillZ", "XAutoGunSkillX", "XAutoMeleeSkillZ",
+        "XAutoMeleeSkillX", "XAutoMeleeSkillC", "XAutoSwordSkillZ",
+        "XAutoSwordSkillX", "XAutoFruitSkillZ", "XAutoFruitSkillX",
+        "XAutoFruitSkillC", "XAutoFruitSkillV", "XAutoFruitSkillF",
+        "XMasteryFruitSkillZ", "XMasteryFruitSkillX",
+        "XMasteryFruitSkillC", "XMasteryFruitSkillV",
+        "XMasteryFruitSkillF",
+    }) do
+        _G[flag] = false
+    end
+
+    local VIM = game:GetService("VirtualInputManager")
+    local Lighting = game:GetService("Lighting")
+    local CollectionService = game:GetService("CollectionService")
+    local ShootGunEvent = NetFolder:FindFirstChild("RE/ShootGunEvent")
+    local Run = {}
+    local LastSkill = 0
+    local LastGunClick = 0
+
+    local function MNotify(title, msg)
+        pcall(Notify, title, msg)
+    end
+
+    local function MHRP()
+        return GetHumanoidRootPart()
+    end
+
+    local function MAlive()
+        return IsAlive()
+    end
+
+    local function MTravel(pos)
+        if not pos then return false end
+        return TravelTo(pos, nil, true)
+    end
+
+    local function MStart(key, interval, fn)
+        if Run[key] then return end
+        local token = {}
+        Run[key] = token
+        task.spawn(function()
+            while Run[key] == token and _G.__MoreGen == gen do
+                local ok, err = pcall(fn)
+                if not ok then
+                    print("[More] " .. tostring(key) .. ": " .. tostring(err))
+                end
+                task.wait(interval or 0.4)
+            end
+            if Run[key] == token then Run[key] = nil end
+        end)
+    end
+
+    local function MStop(key)
+        Run[key] = nil
+    end
+
+    local function MToggle(tab, name, flag, fn, interval, desc, default)
+        tab:AddToggle({
+            Name = name,
+            Description = desc,
+            Default = default == true,
+            Callback = function(Value)
+                _G[flag] = Value
+                if Value then
+                    if fn then MStart(flag, interval or 0.4, fn) end
+                else
+                    MStop(flag)
+                end
+            end
+        })
+    end
+
+    local function PressKey(key)
+        local code = key
+        if type(key) == "string" then
+            code = Enum.KeyCode[key] or key
+        end
+        pcall(function()
+            VIM:SendKeyEvent(true, code, false, game)
+            VIM:SendKeyEvent(false, code, false, game)
+        end)
+    end
+
+    local function EquipByName(name)
+        if not name or name == "" then return nil end
+        local char = GetCharacter()
+        local bp = LocalPlayer:FindFirstChild("Backpack")
+        local hum = GetHumanoid()
+        local tool = (char and char:FindFirstChild(name)) or (bp and bp:FindFirstChild(name))
+        if tool and hum then
+            pcall(function() hum:EquipTool(tool) end)
+            return tool
+        end
+        return nil
+    end
+
+    -- Nearest live enemy from workspace.Enemies, optionally also the
+    -- Characters folder for PvP-style features.
+    local function NearestEnemy(maxDist, includePlayers)
+        local my = MHRP()
+        if not my then return nil end
+        local best, bestDist = nil, maxDist or math.huge
+        local folder = Workspace:FindFirstChild("Enemies")
+        if folder then
+            for _, mob in ipairs(folder:GetChildren()) do
+                if mob:IsA("Model") then
+                    local hum = mob:FindFirstChildOfClass("Humanoid")
+                    local hrp = mob:FindFirstChild("HumanoidRootPart")
+                    if hum and hrp and hum.Health > 0 then
+                        local d = (hrp.Position - my.Position).Magnitude
+                        if d < bestDist then best, bestDist = mob, d end
+                    end
+                end
+            end
+        end
+        if includePlayers then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= LocalPlayer and plr.Character then
+                    local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+                    local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+                    if hum and hrp and hum.Health > 0 then
+                        local d = (hrp.Position - my.Position).Magnitude
+                        if d < bestDist then best, bestDist = plr.Character, d end
+                    end
+                end
+            end
+        end
+        if best then
+            return best, best:FindFirstChild("HumanoidRootPart"), bestDist
+        end
+        return nil
+    end
+
+    --====================================================--
+    --  Settings: No Clip / Tween speed
+    --====================================================--
+    SettingsTab:AddSection("Movement / Tween")
+
+    local function ApplyNoClip(on)
+        local char = GetCharacter()
+        if not char then return end
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = not on
+            end
+        end
+        if on then
+            local hrp = GetHumanoidRootPart()
+            if hrp and not hrp:FindFirstChild("RedzBodyClip") then
+                local bv = Instance.new("BodyVelocity")
+                bv.Name = "RedzBodyClip"
+                bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+                bv.Velocity = Vector3.zero
+                bv.Parent = hrp
+            end
+        else
+            local hrp = GetHumanoidRootPart()
+            local bv = hrp and hrp:FindFirstChild("RedzBodyClip")
+            if bv then bv:Destroy() end
+        end
+    end
+
+    SettingsTab:AddToggle({
+        Name = "No Clip (BodyClip)",
+        Description = "Walk through walls. Turn off to restore collisions.",
+        Default = false,
+        Callback = function(Value)
+            _G.XBodyClip = Value
+            ApplyNoClip(Value)
+            if Value then
+                MStart("XBodyClip", 0.35, function()
+                    if _G.XBodyClip then ApplyNoClip(true) end
+                end)
+            else
+                MStop("XBodyClip")
+                local hrp = GetHumanoidRootPart()
+                local bv = hrp and hrp:FindFirstChild("RedzBodyClip")
+                if bv then bv:Destroy() end
+            end
+        end
+    })
+
+    SettingsTab:AddSlider({
+        Name = "Tween Speed",
+        Description = "Same smooth TravelTo speed used by every feature",
+        Default = 220,
+        Min = 100,
+        Max = 600,
+        Callback = function(Value)
+            _G.TravelSpeed = Value
+        end
+    })
+
+    --====================================================--
+    --  Farm: Mastery + collect + world raids
+    --====================================================--
+    FarmTab:AddSection("Mastery Farm")
+
+    _G.XMasteryWeapon = _G.XMasteryWeapon or "Sword"
+    _G.XFruitSkills = _G.XFruitSkills or {
+        Z = false, X = false, C = false, V = false, F = false,
+    }
+
+    FarmTab:AddDropdown({
+        Name = "Select Mastery Weapon",
+        Options = {"Sword", "Gun", "Blox Fruit", "Melee"},
+        Default = "Sword",
+        Callback = function(Value)
+            _G.XMasteryWeapon = Value
+        end
+    })
+
+    -- Fruit tools are named like "Dough-Dough", not "...fruit", so the
+    -- normal EquipWeapon matcher cannot find them. Fruits always carry an
+    -- EatRemote, so use that as the marker instead.
+    local function EquipFruitTool()
+        local char = GetCharacter()
+        local hum = GetHumanoid()
+        if not char or not hum then return nil end
+        local held = char:FindFirstChildOfClass("Tool")
+        if held and held:FindFirstChild("EatRemote", true) then return held end
+        local bp = LocalPlayer:FindFirstChild("Backpack")
+        if bp then
+            for _, tool in ipairs(bp:GetChildren()) do
+                if tool:IsA("Tool") and tool:FindFirstChild("EatRemote", true) then
+                    pcall(function() hum:EquipTool(tool) end)
+                    return tool
+                end
+            end
+        end
+        return nil
+    end
+
+    local function MasteryAttack()
+        if not MAlive() then return end
+        local mob, hrp, dist = NearestEnemy(500)
+        if not mob then return end
+        if dist > 45 then
+            MTravel(hrp.Position + Vector3.new(0, _G.HoverHeight or 20, 0))
+            return
+        end
+        if _G.XMasteryWeapon == "Blox Fruit" then
+            EquipFruitTool()
+        else
+            EquipWeapon(_G.XMasteryWeapon or "Sword")
+        end
+        AttackNearbyEnemies(mob, 8)
+
+        if _G.XMasteryWeapon == "Blox Fruit" then
+            local sk = _G.XFruitSkills
+            if sk and os.clock() - LastSkill >= 1.1 then
+                LastSkill = os.clock()
+                if sk.Z then PressKey("Z") end
+                if sk.X then PressKey("X") end
+                if sk.C then PressKey("C") end
+                if sk.V then PressKey("V") end
+                if sk.F then PressKey("F") end
+            end
+        end
+    end
+
+    MToggle(FarmTab, "Auto Farm Mastery", "XMastery", MasteryAttack, 0.15,
+        "Tweens to the nearest mob and levels the selected weapon")
+
+    local swordCache, swordCacheAt = nil, 0
+    local function LowMasterySword()
+        if os.clock() - swordCacheAt < 5 then return swordCache end
+        swordCacheAt = os.clock()
+        swordCache = nil
+        local ok, inv = pcall(function() return CommF:InvokeServer("getInventory") end)
+        if not (ok and type(inv) == "table") then return nil end
+        for _, item in pairs(inv) do
+            if type(item) == "table" and item.Type == "Sword" then
+                local name = item.Name
+                local mastery = tonumber(item.Mastery) or 0
+                if name and mastery >= 1 and mastery <= 599 and GetBP(name) then
+                    swordCache = name
+                    break
+                end
+            end
+        end
+        return swordCache
+    end
+
+    local function AllSwordAttack()
+        if not MAlive() then return end
+        local sword = LowMasterySword()
+        if not sword then return end
+        local mob, hrp, dist = NearestEnemy(500)
+        if not mob then return end
+        if dist > 45 then
+            MTravel(hrp.Position + Vector3.new(0, _G.HoverHeight or 20, 0))
+            return
+        end
+        EquipByName(sword)
+        AttackNearbyEnemies(mob, 8)
+    end
+
+    MToggle(FarmTab, "Auto Farm Mastery All Sword", "XMasteryAllSword",
+        AllSwordAttack, 0.3,
+        "Cycles every sword below 600 mastery")
+
+    FarmTab:AddSection("Mastery Fruit Skills")
+
+    local function FruitSkillToggle(label, key)
+        FarmTab:AddToggle({
+            Name = label,
+            Default = false,
+            Callback = function(Value)
+                _G.XFruitSkills[key] = Value
+            end
+        })
+    end
+    FruitSkillToggle("Use Fruit Skill Z", "Z")
+    FruitSkillToggle("Use Fruit Skill X", "X")
+    FruitSkillToggle("Use Fruit Skill C", "C")
+    FruitSkillToggle("Use Fruit Skill V", "V")
+    FruitSkillToggle("Use Fruit Skill F", "F")
+
+    FarmTab:AddSection("Collect")
+
+    local function ChestCollectTick()
+        local my = MHRP()
+        if not my then return end
+        local best, bestDist = nil, math.huge
+        for _, chest in ipairs(CollectionService:GetTagged("_ChestTagged")) do
+            if chest and chest.Parent and not chest:GetAttribute("IsDisabled") then
+                local pos = chest:GetPivot().Position
+                local d = (pos - my.Position).Magnitude
+                if d < bestDist then best, bestDist = chest, d end
+            end
+        end
+        if best then
+            MTravel(best:GetPivot().Position)
+            task.wait(0.2)
+            for _, obj in ipairs(best:GetDescendants()) do
+                if obj:IsA("ProximityPrompt") then FireProximityPrompt(obj) end
+                if obj:IsA("ClickDetector") then FireClickDetector(obj) end
+            end
+        end
+    end
+
+    MToggle(FarmTab, "Auto Collect Chest", "XChestCollect", ChestCollectTick,
+        1.2, "Tweens to tagged chests and opens them")
+
+    local function BerryCollectTick()
+        local my = MHRP()
+        if not my then return end
+        local best, bestDist = nil, math.huge
+        for _, bush in ipairs(CollectionService:GetTagged("BerryBush")) do
+            if bush and bush.Parent then
+                local pos = bush:GetPivot().Position
+                local d = (pos - my.Position).Magnitude
+                if d < bestDist then best, bestDist = bush, d end
+            end
+        end
+        if best then
+            MTravel(best:GetPivot().Position)
+            task.wait(0.2)
+            for _, obj in ipairs(best:GetDescendants()) do
+                if obj:IsA("ProximityPrompt") then FireProximityPrompt(obj) end
+                if obj:IsA("ClickDetector") then FireClickDetector(obj) end
+            end
+        end
+    end
+
+    MToggle(FarmTab, "Auto Collect Berry", "XBerryCollect", BerryCollectTick,
+        1.2, "Tweens to berry bushes and harvests them")
+
+    FarmTab:AddSection("World Raids")
+
+    local function FactoryRaidTick()
+        if GetWorld() ~= 2 then return end
+        local core = FindEnemyByName("Core")
+        if core then
+            KillMobLoop(core)
+        else
+            MTravel(Vector3.new(448.46756, 199.356781, -441.389252))
+        end
+    end
+    MToggle(FarmTab, "Auto Factory Raid", "XFactoryRaid", FactoryRaidTick,
+        1.0, "Sea 2 factory core raid")
+
+    local function PirateRaidTick()
+        if GetWorld() ~= 3 then return end
+        local my = MHRP()
+        if not my then return end
+        local castle = Vector3.new(-5496.17432, 313.768921, -2841.53027)
+        if (my.Position - castle).Magnitude > 500 then
+            MTravel(castle)
+            return
+        end
+        local mob = NearestEnemy(2000)
+        if mob then
+            KillMobLoop(mob)
+        end
+    end
+    MToggle(FarmTab, "Auto Pirate Raid", "XPirateRaid", PirateRaidTick,
+        1.0, "Sea 3 castle pirate raid")
+
+    --====================================================--
+    --  Combat: gun aura, auto-click, skill binds
+    --====================================================--
+    CombatTab:AddSection("Gun Aura")
+
+    _G.XGunRange = _G.XGunRange or 500
+
+    CombatTab:AddSlider({
+        Name = "Gun Range",
+        Default = 500,
+        Min = 50,
+        Max = 5000,
+        Callback = function(Value)
+            _G.XGunRange = Value
+        end
+    })
+
+    local function GunAuraTick()
+        if not MAlive() or not ShootGunEvent then return end
+        EquipWeapon("Gun")
+        local mob, hrp = NearestEnemy(_G.XGunRange or 500)
+        if not mob or not hrp then return end
+        pcall(function()
+            for _ = 1, 3 do
+                ShootGunEvent:FireServer(hrp.Position, {hrp})
+            end
+        end)
+    end
+
+    MToggle(CombatTab, "Auto Gun Aura", "XGunAura", GunAuraTick, 0.15,
+        "Fires ShootGunEvent at the nearest target in Gun Range")
+
+    local function AutoClickGunTick()
+        if not MAlive() then return end
+        if not GetEquippedTool() then return end
+        local now = tick()
+        if now - LastGunClick < 2 then return end
+        LastGunClick = now
+        pcall(function()
+            local cam = Workspace.CurrentCamera
+            local x = cam and cam.ViewportSize.X / 2 or 640
+            VIM:SendMouseButtonEvent(x, 20, 0, true, game, 0)
+            task.wait(0.02)
+            VIM:SendMouseButtonEvent(x, 20, 0, false, game, 0)
+        end)
+    end
+
+    MToggle(CombatTab, "Auto Click when holding gun (2s)", "XAutoClickGun",
+        AutoClickGunTick, 0.1, "Clicks once every 2 seconds while a tool is held")
+
+    CombatTab:AddSection("Auto Skills")
+
+    local function AutoSkillTick(weapon, key, range)
+        if not MAlive() then return end
+        if os.clock() - LastSkill < 0.8 then return end
+        local mob = NearestEnemy(range or 60)
+        if not mob then return end
+        LastSkill = os.clock()
+        EquipWeapon(weapon)
+        task.wait(0.04)
+        PressKey(key)
+    end
+
+    local function AddAutoSkill(name, flag, weapon, key)
+        MToggle(CombatTab, name, flag, function()
+            AutoSkillTick(weapon, key, 70)
+        end, 1.0, "Equips " .. weapon .. " and casts " .. key)
+    end
+
+    AddAutoSkill("Melee Z", "XAutoMeleeSkillZ", "Melee", "Z")
+    AddAutoSkill("Melee X", "XAutoMeleeSkillX", "Melee", "X")
+    AddAutoSkill("Melee C", "XAutoMeleeSkillC", "Melee", "C")
+    AddAutoSkill("Sword Z", "XAutoSwordSkillZ", "Sword", "Z")
+    AddAutoSkill("Sword X", "XAutoSwordSkillX", "Sword", "X")
+    AddAutoSkill("Gun Z", "XAutoGunSkillZ", "Gun", "Z")
+    AddAutoSkill("Gun X", "XAutoGunSkillX", "Gun", "X")
+    AddAutoSkill("Blox Fruit Z", "XAutoFruitSkillZ", "Blox Fruit", "Z")
+    AddAutoSkill("Blox Fruit X", "XAutoFruitSkillX", "Blox Fruit", "X")
+    AddAutoSkill("Blox Fruit C", "XAutoFruitSkillC", "Blox Fruit", "C")
+    AddAutoSkill("Blox Fruit V", "XAutoFruitSkillV", "Blox Fruit", "V")
+    AddAutoSkill("Blox Fruit F", "XAutoFruitSkillF", "Blox Fruit", "F")
+
+    --====================================================--
+    --  Quests & Items: Saber, Soul Reaper, Pray, Luck
+    --====================================================--
+    QuestsTab:AddSection("Item Quests (extra)")
+
+    local function SaberTick()
+        if GetWorld() ~= 1 then return end
+        if GetBP("Saber") then
+            _G.XAutoSaber = false
+            MStop("XAutoSaber")
+            MNotify("Saber", "Saber obtained - quest stopped.")
+            return
+        end
+        if GetPlayerData().level < 200 then return end
+        local hrp = MHRP()
+        if not hrp then return end
+
+        _G.XSaberStep = _G.XSaberStep or 0
+        local step = _G.XSaberStep
+
+        if step == 0 then
+            local map = Workspace:FindFirstChild("Map")
+            local plates = map and map:FindFirstChild("Jungle")
+            plates = plates and plates:FindFirstChild("QuestPlates")
+            _G.XSaberPlate = _G.XSaberPlate or 1
+            local idx = _G.XSaberPlate
+            local plate = plates and plates:FindFirstChild("Plate" .. idx)
+            local btn = plate and plate:FindFirstChild("Button")
+            if btn then
+                if (btn.Position - hrp.Position).Magnitude > 12 then
+                    MTravel(btn.Position)
+                else
+                    FireClickDetector(btn:FindFirstChild("ClickDetector"))
+                    FireProximityPrompt(btn:FindFirstChild("ProximityPrompt"))
+                    task.wait(0.4)
+                    _G.XSaberPlate = idx + 1
+                end
+            else
+                _G.XSaberPlate = idx + 1
+            end
+            if (_G.XSaberPlate or 1) > 5 then
+                _G.XSaberStep = 1
+                _G.XSaberPlate = 1
+            end
+        elseif step == 1 then
+            if GetBP("Torch") then
+                _G.XSaberStep = 2
+                return
+            end
+            local map = Workspace:FindFirstChild("Map")
+            local jungle = map and map:FindFirstChild("Jungle")
+            local torch = jungle and jungle:FindFirstChild("Torch")
+            if torch then
+                if (torch.Position - hrp.Position).Magnitude > 10 then
+                    MTravel(torch.Position)
+                else
+                    FireProximityPrompt(torch:FindFirstChild("ProximityPrompt"))
+                    FireClickDetector(torch:FindFirstChild("ClickDetector"))
+                end
+            else
+                MTravel(Vector3.new(-1679.2634, 20.4901, 170.7659))
+            end
+        elseif step == 2 then
+            if GetBP("Cup") then
+                _G.XSaberStep = 3
+                return
+            end
+            local torch = GetBP("Torch")
+            if torch then
+                EquipByName("Torch")
+                MTravel(Vector3.new(1109.4710, 2.2104, 4402.8935))
+                task.wait(0.5)
+                for _, obj in ipairs(Workspace:GetDescendants()) do
+                    if obj:IsA("BasePart") and (obj.Position - hrp.Position).Magnitude <= 25 then
+                        FireClickDetector(obj:FindFirstChild("ClickDetector"))
+                        FireProximityPrompt(obj:FindFirstChild("ProximityPrompt"))
+                    end
+                end
+                local map = Workspace:FindFirstChild("Map")
+                local desert = map and map:FindFirstChild("Desert")
+                local cup = desert and desert:FindFirstChild("Cup")
+                if cup and (cup.Position - hrp.Position).Magnitude <= 12 then
+                    FireProximityPrompt(cup:FindFirstChild("ProximityPrompt"))
+                    FireClickDetector(cup:FindFirstChild("ClickDetector"))
+                end
+            end
+        elseif step == 3 then
+            MTravel(Vector3.new(1212.3830, 20.3980, -1399.5767))
+            task.wait(0.6)
+            _G.XSaberStep = 4
+        elseif step == 4 then
+            MTravel(Vector3.new(1212.3830, 26.1757, -1399.5767))
+            task.wait(0.6)
+            pcall(function() CommF:InvokeServer("DressrosaQuestProgress", "Detective") end)
+            _G.XSaberStep = 5
+        elseif step == 5 then
+            MTravel(Vector3.new(-712.8272, 98.5770, 5711.9541))
+            task.wait(0.6)
+            pcall(function() CommF:InvokeServer("StartQuest", "BartiloQuest", 1) end)
+            _G.XSaberStep = 6
+        elseif step == 6 then
+            local mob = FindEnemyByName("Mob Leader")
+            if mob then
+                KillMobLoop(mob)
+                _G.XSaberStep = 7
+            else
+                MTravel(Vector3.new(-2880.7160, 6.6902, 5430.8530))
+            end
+        elseif step == 7 then
+            MTravel(Vector3.new(-712.8272, 98.5770, 5711.9541))
+            task.wait(0.6)
+            pcall(function() CommF:InvokeServer("DressrosaQuestProgress", "Detective") end)
+            _G.XSaberStep = 8
+        elseif step == 8 then
+            MTravel(Vector3.new(-1458.8950, 29.8870, -50.6335))
+            task.wait(0.6)
+            pcall(function() CommF:InvokeServer("StartQuest", "SaberQuest", 1) end)
+            _G.XSaberStep = 9
+        elseif step >= 9 then
+            local npcs = Workspace:FindFirstChild("NPCs")
+            local expert = npcs and npcs:FindFirstChild("Saber Expert")
+            if not expert then
+                for _, obj in ipairs(Workspace:GetDescendants()) do
+                    if obj:IsA("Model") and obj.Name == "Saber Expert" then
+                        expert = obj
+                        break
+                    end
+                end
+            end
+            if expert then
+                KillMobLoop(expert)
+            else
+                MTravel(Vector3.new(-1527.2043, 34.0920, -33.1600))
+            end
+        end
+    end
+
+    MToggle(QuestsTab, "Auto Saber Quest", "XAutoSaber", SaberTick, 1.2,
+        "Runs the level 200 Saber quest with tween travel")
+
+    local function SoulReaperTick()
+        if GetWorld() ~= 3 then return end
+        if not GetBP("Hallow Essence") then
+            pcall(function() CommF:InvokeServer("Bones", "Buy", 1, 1) end)
+            return
+        end
+        local boss = FindEnemyByName("Soul Reaper")
+        if boss then
+            KillMobLoop(boss)
+        else
+            MTravel(Vector3.new(-9524.79, 315.8, 6655.72))
+        end
+    end
+
+    MToggle(QuestsTab, "Auto Soul Reaper", "XSoulReaper", SoulReaperTick, 1.0,
+        "Buys Hallow Essence and kills the Soul Reaper")
+
+    local function PrayTick()
+        if GetWorld() ~= 3 then return end
+        local pos = Vector3.new(-8652.9971, 143.4501, 6170.5088)
+        MTravel(pos)
+        local hrp = MHRP()
+        if hrp and (hrp.Position - pos).Magnitude <= 8 then
+            pcall(function() CommF:InvokeServer("gravestoneEvent", 1) end)
+            task.wait(1)
+        end
+    end
+    MToggle(QuestsTab, "Auto Pray", "XPray", PrayTick, 1.0,
+        "Tweens to the gravestone and prays")
+
+    local function TryLuckTick()
+        if GetWorld() ~= 3 then return end
+        local pos = Vector3.new(-8652.9971, 143.4501, 6170.5088)
+        MTravel(pos)
+        local hrp = MHRP()
+        if hrp and (hrp.Position - pos).Magnitude <= 8 then
+            pcall(function() CommF:InvokeServer("gravestoneEvent", 2) end)
+            task.wait(1)
+        end
+    end
+    MToggle(QuestsTab, "Auto Try Luck", "XTryLuck", TryLuckTick, 1.0,
+        "Tweens to the gravestone and tries your luck")
+
+    QuestsTab:AddToggle({
+        Name = "Trade Bone",
+        Description = "Keeps buying the 1 bone / 1 beli trade",
+        Default = false,
+        Callback = function(Value)
+            _G.XTradeBone = Value
+        end
+    })
+    task.spawn(function()
+        while _G.__MoreGen == gen do
+            task.wait(0.2)
+            if _G.XTradeBone then
+                pcall(function() CommF:InvokeServer("Bones", "Buy", 1, 1) end)
+            end
+        end
+    end)
+
+    --====================================================--
+    --  Server: Spam Join (reference "Spam Join")
+    --====================================================--
+    StatusTab:AddToggle({
+        Name = "Spam Join",
+        Description = "Keeps joining the JobId entered in Input Job Id",
+        Default = false,
+        Callback = function(Value)
+            _G.XSpamJoin = Value
+        end
+    })
+
+    local TeleportService = game:GetService("TeleportService")
+    task.spawn(function()
+        while _G.__MoreGen == gen do
+            task.wait(1)
+            local job = _G.XJobId
+            if _G.XSpamJoin and job and #tostring(job) > 5 then
+                pcall(function()
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, tostring(job), LocalPlayer)
+                end)
+                task.wait(3)
+            end
+        end
+    end)
+
+    --====================================================--
+    --  Server & GUI: graphics / performance
+    --====================================================--
+    ServerTab:AddSection("Performance / Visuals")
+
+    ServerTab:AddButton({
+        Name = "Fast Mode (Low Graphics)",
+        Callback = function()
+            task.spawn(function()
+                local plastic = {Part = true, Union = true, CornerWedgePart = true,
+                    TrussPart = true, MeshPart = true, WedgePart = true}
+                for _, obj in ipairs(Workspace:GetDescendants()) do
+                    if plastic[obj.ClassName] and obj:IsA("BasePart") then
+                        pcall(function() obj.Material = Enum.Material.Plastic end)
+                    end
+                end
+            end)
+            MNotify("Graphics", "Fast Mode applied.")
+        end
+    })
+
+    ServerTab:AddButton({
+        Name = "Low CPU Mode",
+        Callback = function()
+            pcall(function()
+                settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+            end)
+            pcall(function()
+                Lighting.GlobalShadows = false
+                Lighting.ShadowSoftness = 0
+                Lighting.FogEnd = 1e9
+            end)
+            pcall(function()
+                local terrain = Workspace:FindFirstChildOfClass("Terrain")
+                if terrain then terrain.Decoration = false end
+            end)
+            task.spawn(function()
+                for _, obj in ipairs(Workspace:GetDescendants()) do
+                    if obj:IsA("ParticleEmitter") or obj:IsA("Trail")
+                        or obj:IsA("Beam") or obj:IsA("Smoke") or obj:IsA("Fire") then
+                        pcall(function() obj.Enabled = false end)
+                    end
+                end
+            end)
+            MNotify("Optimization", "Low CPU Mode enabled.")
+        end
+    })
+
+    ServerTab:AddButton({
+        Name = "Remove Sky Fog",
+        Callback = function()
+            pcall(function()
+                for _, name in ipairs({"LightingLayers", "SeaTerrorCC", "FantasySky"}) do
+                    local obj = Lighting:FindFirstChild(name)
+                    if obj then obj:Destroy() end
+                end
+                Lighting.FogEnd = 1e9
+            end)
+            MNotify("Fog", "Fog removed.")
+        end
+    })
+
+    ServerTab:AddToggle({
+        Name = "RTX Mode (Visual)",
+        Description = "Darker ambient with long fog distance",
+        Default = false,
+        Callback = function(Value)
+            _G.XRTXMode = Value
+            if Value then
+                MStart("XRTXMode", 0.2, function()
+                    pcall(function()
+                        Lighting.Ambient = Color3.fromRGB(33, 33, 33)
+                        Lighting.Brightness = 0.3
+                        Lighting.FogEnd = 1e9
+                    end)
+                end)
+            else
+                MStop("XRTXMode")
+                pcall(function()
+                    Lighting.Ambient = Color3.fromRGB(70, 70, 70)
+                    Lighting.Brightness = 2
+                    Lighting.FogEnd = 2500
+                end)
+            end
+        end
+    })
+
+    ServerTab:AddToggle({
+        Name = "White Screen",
+        Description = "Covers the screen in white",
+        Default = false,
+        Callback = function(Value)
+            _G.XWhiteScreen = Value
+            local gui = LocalPlayer:FindFirstChild("PlayerGui")
+            local old = gui and gui:FindFirstChild("RedzWhiteScreen")
+            if Value then
+                if gui and not old then
+                    local sg = Instance.new("ScreenGui")
+                    sg.Name = "RedzWhiteScreen"
+                    sg.IgnoreGuiInset = true
+                    sg.ResetOnSpawn = false
+                    sg.Parent = gui
+                    local frame = Instance.new("Frame")
+                    frame.Size = UDim2.fromScale(1, 1)
+                    frame.BackgroundColor3 = Color3.new(1, 1, 1)
+                    frame.BorderSizePixel = 0
+                    frame.Parent = sg
+                end
+            elseif old then
+                old:Destroy()
+            end
+        end
+    })
+
+    print("[More] Remaining features loaded.")
+end
+
+LoadRemainingFeatures()
+
+-- Start Fast Attack on load (it is enabled by default now). The delay lets
+-- the character finish spawning so the first call has a HumanoidRootPart.
+task.spawn(function()
+    task.wait(1)
+    if _G.FastAttackEnabled and type(AuraAttackLoop) == "function" then
+        pcall(AuraAttackLoop)
+    end
+end)
