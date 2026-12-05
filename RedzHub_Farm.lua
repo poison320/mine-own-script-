@@ -1,7 +1,8 @@
 --========================================================--
 --  Redz Hub | Blox Fruits | Farm (patched)
 --  Kept the original Redz Hub UI / function layout.
---  Fixed quest ids, added full Sea 1 auto-level grind,
+--  Fixed quest ids, full Sea 1 / Sea 2 / Sea 3 auto-level grind
+--  (path is picked from the sea you are in), per-sea boss lists,
 --  smooth noclip travel, boss fallback + workspace hunting.
 --========================================================--
 
@@ -25,6 +26,10 @@ _G.__BossStop = false
 _G.__BossKillDeadline = nil
 _G.__BossAllRunning = false
 _G.__BossSelectedRunning = false
+_G.AutoRandomFruit = false
+_G.AutoStoreFruit = false
+_G.AutoCollectFruit = false
+_G.__FruitBusy = false
 
 if _G.__RedzIdleConn then
     pcall(function() _G.__RedzIdleConn:Disconnect() end)
@@ -277,6 +282,17 @@ local RegisterHitRemote = NetFolder:WaitForChild("RE/RegisterHit")
 local RegisterAttackRemote = NetFolder:WaitForChild("RE/RegisterAttack")
 
 --========================================================--
+--  Which sea are we in? (same PlaceIds the game uses)
+--  1 = Sea 1, 2 = Sea 2, 3 = Sea 3
+--========================================================--
+local function GetWorld()
+    local placeId = game.PlaceId
+    if placeId == 4442272183 or placeId == 79091703265657 then return 2 end
+    if placeId == 7449423635 or placeId == 100117331123089 then return 3 end
+    return 1
+end
+
+--========================================================--
 --  Quest data (Sea 1)
 --  Quest ids + level requirements match the game's own
 --  quest module (Quests.lua) of this version.
@@ -419,6 +435,129 @@ local function BuildTiers(starter)
     return tiers
 end
 
+-- Sea 2 / Sea 3 entrances (the game's own warp points, taken from the
+-- reference script). Cursed Ship = Sea 2 ship quests / Cursed Captain,
+-- Hydra = Venom Crew quests / Hydra Leader.
+SpawnEntrances.ShipQuest1 = V(923.21, 126.98, 32852.83)
+SpawnEntrances.ShipQuest2 = V(923.21, 126.98, 32852.83)
+SpawnEntrances.VenomCrewQuest = V(5643.45, 1013.09, -340.51)
+TierEntrances["Hydra Leader"] = V(5643.45, 1013.09, -340.51)
+
+--========================================================--
+--  Quest data (Sea 2) and (Sea 3)
+--  Same row format as Sea 1, taken from the reference script's
+--  level table. Boss rows (IsBoss = true, quest id 3) sit at the
+--  level where the boss quest unlocks, so every boss that the
+--  reference level table skips is part of the grind. When the boss
+--  is not spawned the loop falls back to the row before it.
+--  Last field of a Sea 3 row = Submerged Island (needs the submarine).
+--========================================================--
+local Sea2Specs = {
+    {"Area1Quest", 1, "Area1Quest", V(-429.54, 71.77, 1836.18), "Raider", V(-728.33, 52.78, 2345.77), 700, 724, false},
+    {"Area1Quest", 2, "Area1Quest", V(-429.54, 71.77, 1836.18), "Mercenary", V(-1004.32, 80.16, 1424.62), 725, 749, false},
+    {"Area1Quest", 3, "Area1Quest", V(-427.57, 73.31, 1835.42), "Diamond", V(-1576.72, 198.59, 13.72), 750, 774, true},
+    {"Area2Quest", 1, "Area2Quest", V(638.44, 71.77, 918.28), "Swan Pirate", V(1068.66, 137.61, 1322.11), 775, 799, false},
+    {"Area2Quest", 2, "Area2Quest", V(632.7, 73.11, 918.67), "Factory Staff", V(73.08, 81.86, -27.47), 800, 849, false},
+    {"Area2Quest", 3, "Area2Quest", V(636.8, 73.41, 918), "Jeremy", V(2006.93, 448.96, 853.98), 850, 874, true},
+    {"MarineQuest3", 1, "MarineQuest3", V(-2440.8, 71.71, -3216.07), "Marine Lieutenant", V(-2821.37, 75.9, -3070.09), 875, 899, false},
+    {"MarineQuest3", 2, "MarineQuest3", V(-2440.8, 71.71, -3216.07), "Marine Captain", V(-1861.23, 80.18, -3254.7), 900, 924, false},
+    {"MarineQuest3", 3, "MarineQuest3", V(-2441.99, 73.36, -3217.53), "Fajita", V(-2172.74, 103.32, -4015.03), 925, 949, true},
+    {"ZombieQuest", 1, "ZombieQuest", V(-5497.06, 47.59, -795.24), "Zombie", V(-5657.78, 78.97, -928.69), 950, 974, false},
+    {"ZombieQuest", 2, "ZombieQuest", V(-5497.06, 47.59, -795.24), "Vampire", V(-6037.67, 32.18, -1340.66), 975, 999, false},
+    {"SnowMountainQuest", 1, "SnowMountainQuest", V(609.86, 400.12, -5372.26), "Snow Trooper", V(549.15, 427.39, -5563.7), 1000, 1049, false},
+    {"SnowMountainQuest", 2, "SnowMountainQuest", V(609.86, 400.12, -5372.26), "Winter Warrior", V(1142.75, 475.64, -5199.42), 1050, 1099, false},
+    {"IceSideQuest", 1, "IceSideQuest", V(-6064.07, 15.24, -4902.98), "Lab Subordinate", V(-5707.47, 15.95, -4513.39), 1100, 1124, false},
+    {"IceSideQuest", 2, "IceSideQuest", V(-6064.07, 15.24, -4902.98), "Horned Warrior", V(-6341.37, 15.95, -5723.16), 1125, 1149, false},
+    {"IceSideQuest", 3, "IceSideQuest", V(-5429.05, 15.98, -5297.96), "Smoke Admiral", V(-5275.2, 20.76, -5260.67), 1150, 1174, true},
+    {"FireSideQuest", 1, "FireSideQuest", V(-5428.03, 15.06, -5299.43), "Magma Ninja", V(-5449.67, 76.66, -5808.2), 1175, 1199, false},
+    {"FireSideQuest", 2, "FireSideQuest", V(-5428.03, 15.06, -5299.43), "Lava Pirate", V(-5213.33, 49.74, -4701.45), 1200, 1249, false},
+    {"ShipQuest1", 1, "ShipQuest1", V(1037.8, 125.09, 32911.6), "Ship Deckhand", V(1212.01, 150.79, 33059.25), 1250, 1274, false},
+    {"ShipQuest1", 2, "ShipQuest1", V(1037.8, 125.09, 32911.6), "Ship Engineer", V(919.48, 43.54, 32779.97), 1275, 1299, false},
+    {"ShipQuest2", 1, "ShipQuest2", V(968.81, 125.09, 33244.12), "Ship Steward", V(919.44, 129.56, 33436.04), 1300, 1324, false},
+    {"ShipQuest2", 2, "ShipQuest2", V(968.81, 125.09, 33244.12), "Ship Officer", V(1036.02, 181.44, 33315.73), 1325, 1349, false},
+    {"FrostQuest", 1, "FrostQuest", V(5667.66, 26.8, -6486.09), "Arctic Warrior", V(5966.25, 62.97, -6179.38), 1350, 1374, false},
+    {"FrostQuest", 2, "FrostQuest", V(5667.66, 26.8, -6486.09), "Snow Lurker", V(5407.07, 69.19, -6880.88), 1375, 1399, false},
+    {"FrostQuest", 3, "FrostQuest", V(5668.98, 28.52, -6483.35), "Awakened Ice Admiral", V(6403.54, 340.3, -6894.56), 1400, 1424, true},
+    {"ForgottenQuest", 1, "ForgottenQuest", V(-3054.44, 235.54, -10142.82), "Sea Soldier", V(-3028.22, 64.67, -9775.43), 1425, 1449, false},
+    {"ForgottenQuest", 2, "ForgottenQuest", V(-3054.44, 235.54, -10142.82), "Water Fighter", V(-3352.9, 285.02, -10534.84), 1450, 1474, false},
+    {"ForgottenQuest", 3, "ForgottenQuest", V(-3053.98, 237.19, -10145.04), "Tide Keeper", V(-3795.64, 105.89, -11421.31), 1475, 1499, true},
+}
+
+local Sea3Specs = {
+    {"PiratePortQuest", 1, "PiratePortQuest", V(-290.07, 42.9, 5581.59), "Pirate Millionaire", V(-246, 47.31, 5584.1), 1500, 1524, false},
+    {"PiratePortQuest", 2, "PiratePortQuest", V(-290.07, 42.9, 5581.59), "Pistol Billionaire", V(-187.33, 86.24, 6013.51), 1525, 1549, false},
+    {"PiratePortQuest", 3, "PiratePortQuest", V(-289.77, 43.82, 5579.94), "Stone", V(-1027.65, 92.4, 6578.85), 1550, 1574, true},
+    {"DragonCrewQuest", 1, "DragonCrewQuest", V(6737.06, 127.42, -712.3), "Dragon Crew Warrior", V(6709.76, 52.34, -1139.03), 1575, 1599, false},
+    {"DragonCrewQuest", 2, "DragonCrewQuest", V(6737.06, 127.42, -712.3), "Dragon Crew Archer", V(6668.76, 481.38, 329.12), 1600, 1624, false},
+    {"VenomCrewQuest", 1, "VenomCrewQuest", V(5206.4, 1004.1, 748.35), "Hydra Enforcer", V(4547.12, 1003.1, 334.19), 1625, 1649, false},
+    {"VenomCrewQuest", 2, "VenomCrewQuest", V(5206.4, 1004.1, 748.35), "Venomous Assailant", V(4674.93, 1134.83, 996.31), 1650, 1674, false},
+    {"AmazonQuest2", 3, "AmazonQuest2", V(5821.9, 1019.1, -73.72), "Hydra Leader", V(5821.9, 1019.1, -73.72), 1675, 1699, true},
+    {"MarineTreeIsland", 1, "MarineTreeIsland", V(2180.54, 27.82, -6741.55), "Marine Commodore", V(2286.01, 73.13, -7159.81), 1700, 1724, false},
+    {"MarineTreeIsland", 2, "MarineTreeIsland", V(2179.99, 28.73, -6740.06), "Marine Rear Admiral", V(3656.77, 160.52, -7001.6), 1725, 1749, false},
+    {"MarineTreeIsland", 3, "MarineTreeIsland", V(2179.3, 28.73, -6739.97), "Kilo Admiral", V(2764.22, 432.46, -7144.46), 1750, 1774, true},
+    {"DeepForestIsland3", 1, "DeepForestIsland3", V(-10581.66, 330.87, -8761.19), "Fishman Raider", V(-10407.53, 331.76, -8368.52), 1775, 1799, false},
+    {"DeepForestIsland3", 2, "DeepForestIsland3", V(-10581.66, 330.87, -8761.19), "Fishman Captain", V(-10994.7, 352.38, -9002.11), 1800, 1824, false},
+    {"DeepForestIsland", 1, "DeepForestIsland", V(-13234.04, 331.49, -7625.4), "Forest Pirate", V(-13274.48, 332.38, -7769.58), 1825, 1849, false},
+    {"DeepForestIsland", 2, "DeepForestIsland", V(-13234.04, 331.49, -7625.4), "Mythological Pirate", V(-13680.61, 501.08, -6991.19), 1850, 1874, false},
+    {"DeepForestIsland", 3, "DeepForestIsland", V(-13232.68, 332.4, -7626.01), "Captain Elephant", V(-13376.76, 433.29, -8071.39), 1875, 1899, true},
+    {"DeepForestIsland2", 1, "DeepForestIsland2", V(-12680.38, 389.97, -9902.02), "Jungle Pirate", V(-12256.16, 331.74, -10485.84), 1900, 1924, false},
+    {"DeepForestIsland2", 2, "DeepForestIsland2", V(-12680.38, 389.97, -9902.02), "Musketeer Pirate", V(-13457.9, 391.55, -9859.18), 1925, 1949, false},
+    {"DeepForestIsland2", 3, "DeepForestIsland2", V(-12682.1, 390.89, -9902.12), "Beautiful Pirate", V(5283.61, 22.56, -110.78), 1950, 1974, true},
+    {"HauntedQuest1", 1, "HauntedQuest1", V(-9479.22, 141.22, 5566.09), "Reborn Skeleton", V(-8763.72, 165.72, 6159.86), 1975, 1999, false},
+    {"HauntedQuest1", 2, "HauntedQuest1", V(-9479.22, 141.22, 5566.09), "Living Zombie", V(-10144.13, 138.63, 5838.09), 2000, 2024, false},
+    {"HauntedQuest2", 1, "HauntedQuest2", V(-9516.99, 172.02, 6078.47), "Demonic Soul", V(-9505.87, 172.1, 6158.99), 2025, 2049, false},
+    {"HauntedQuest2", 2, "HauntedQuest2", V(-9516.99, 172.02, 6078.47), "Posessed Mummy", V(-9582.02, 6.25, 6205.48), 2050, 2074, false},
+    {"NutsIslandQuest", 1, "NutsIslandQuest", V(-2104.39, 38.1, -10194.22), "Peanut Scout", V(-2143.24, 47.72, -10030), 2075, 2099, false},
+    {"NutsIslandQuest", 2, "NutsIslandQuest", V(-2104.39, 38.1, -10194.22), "Peanut President", V(-1859.35, 38.1, -10422.43), 2100, 2124, false},
+    {"IceCreamIslandQuest", 1, "IceCreamIslandQuest", V(-820.65, 65.82, -10965.8), "Ice Cream Chef", V(-872.25, 65.82, -10919.96), 2125, 2149, false},
+    {"IceCreamIslandQuest", 2, "IceCreamIslandQuest", V(-820.65, 65.82, -10965.8), "Ice Cream Commander", V(-558.06, 112.05, -11290.77), 2150, 2174, false},
+    {"IceCreamIslandQuest", 3, "IceCreamIslandQuest", V(-819.38, 64.93, -10967.28), "Cake Queen", V(-678.65, 381.35, -11114.2), 2175, 2199, true},
+    {"CakeQuest1", 1, "CakeQuest1", V(-2021.32, 37.8, -12028.73), "Cookie Crafter", V(-2374.14, 37.8, -12125.31), 2200, 2224, false},
+    {"CakeQuest1", 2, "CakeQuest1", V(-2021.32, 37.8, -12028.73), "Cake Guard", V(-1598.31, 43.77, -12244.58), 2225, 2249, false},
+    {"CakeQuest2", 1, "CakeQuest2", V(-1927.92, 37.8, -12842.54), "Baking Staff", V(-1887.81, 77.62, -12998.35), 2250, 2274, false},
+    {"CakeQuest2", 2, "CakeQuest2", V(-1927.92, 37.8, -12842.54), "Head Baker", V(-2216.19, 82.88, -12869.29), 2275, 2299, false},
+    {"ChocQuest1", 1, "ChocQuest1", V(233.23, 29.88, -12201.23), "Cocoa Warrior", V(-21.55, 80.57, -12352.39), 2300, 2324, false},
+    {"ChocQuest1", 2, "ChocQuest1", V(233.23, 29.88, -12201.23), "Chocolate Bar Battler", V(582.59, 77.19, -12463.16), 2325, 2349, false},
+    {"ChocQuest2", 1, "ChocQuest2", V(150.51, 30.69, -12774.5), "Sweet Thief", V(165.19, 76.06, -12600.84), 2350, 2374, false},
+    {"ChocQuest2", 2, "ChocQuest2", V(150.51, 30.69, -12774.5), "Candy Rebel", V(134.87, 77.25, -12876.55), 2375, 2399, false},
+    {"CandyQuest1", 1, "CandyQuest1", V(-1150.04, 20.38, -14446.33), "Candy Pirate", V(-1310.5, 26.02, -14562.4), 2400, 2449, false},
+    {"TikiQuest1", 1, "TikiQuest1", V(-16548.82, 55.61, -172.81), "Isle Outlaw", V(-16479.9, 226.61, -300.31), 2450, 2474, false},
+    {"TikiQuest1", 2, "TikiQuest1", V(-16548.82, 55.61, -172.81), "Island Boy", V(-16849.4, 192.87, -150.79), 2475, 2499, false},
+    {"TikiQuest2", 1, "TikiQuest2", V(-16538, 55, 1049), "Sun-kissed Warrior", V(-16347, 64, 984), 2500, 2524, false},
+    {"TikiQuest2", 2, "TikiQuest2", V(-16541.02, 57.31, 1051.46), "Isle Champion", V(-16602.1, 130.39, 1087.25), 2525, 2550, false},
+    {"TikiQuest3", 1, "TikiQuest3", V(-16668.03, 105.32, 1568.6), "Serpent Hunter", V(-16645.64, 163.09, 1352.87), 2551, 2574, false},
+    {"TikiQuest3", 2, "TikiQuest3", V(-16668.03, 105.32, 1568.6), "Skull Slayer", V(-16709.49, 419.68, 1751.09), 2575, 2599, false},
+    {"SubmergedQuest1", 1, "SubmergedQuest1", V(10778.88, -2087.72, 9265.18), "Reef Bandit", V(11019.13, -2146.07, 9342.39), 2600, 2624, false, nil, true},
+    {"SubmergedQuest1", 2, "SubmergedQuest1", V(10778.88, -2087.72, 9265.18), "Coral Pirate", V(10808.6, -2030.36, 9364.23), 2625, 2649, false, nil, true},
+    {"SubmergedQuest2", 1, "SubmergedQuest2", V(10880.69, -2086.2, 10032.62), "Sea Chanter", V(10671.27, -2057.59, 10047.26), 2650, 2674, false, nil, true},
+    {"SubmergedQuest2", 2, "SubmergedQuest2", V(10880.69, -2086.2, 10032.62), "Ocean Prophet", V(11008.52, -2007.73, 10223.08), 2675, 2699, false, nil, true},
+    {"SubmergedQuest3", 1, "SubmergedQuest3", V(9640.09, -1992.45, 9613.65), "High Disciple", V(9750.42, -1966.94, 9753.36), 2700, 2724, false, nil, true},
+    {"SubmergedQuest3", 2, "SubmergedQuest3", V(9640.09, -1992.45, 9613.65), "Grand Devotee", V(9611.71, -1993.47, 9882.69), 2725, 99999, false, nil, true},
+}
+
+local function BuildSeaTiers(specs)
+    local tiers = {}
+    for i, s in ipairs(specs) do
+        local spawn = s[6]
+        tiers[i] = {
+            Quest = s[1],
+            QuestId = s[2],
+            Giver = s[3],
+            GiverPos = s[4],
+            Enemy = s[5],
+            Spawn = spawn,
+            LevelReq = s[7],
+            MaxLevel = s[8],
+            Boss = s[9],
+            Submerged = s[11] == true,
+            Index = i,
+            Spawns = {spawn, spawn + Vector3.new(35, 0, 35)},
+        }
+        tiers[i].Entrance = TierEntrances[s[5]] or SpawnEntrances[s[1]]
+    end
+    return tiers
+end
+
 local QuestData = {
     Pirate = BuildTiers({
         Quest = "BanditQuest1", QuestId = 1, Giver = "Bandit Quest Giver",
@@ -430,6 +569,8 @@ local QuestData = {
         GiverPos = Vector3.new(-2709.7, 24.5, 2104.2), Enemy = "Trainee",
         Spawn = Vector3.new(-2709.7, 24.5, 2104.2), LevelReq = 0, MaxLevel = 9, Boss = false,
     }),
+    Sea2 = BuildSeaTiers(Sea2Specs),
+    Sea3 = BuildSeaTiers(Sea3Specs),
 }
 
 --========================================================--
@@ -472,6 +613,10 @@ local function GetPlayerData()
 end
 
 local function GetQuestPath(team)
+    -- Sea 2 and Sea 3 have their own level path (same for both teams).
+    local world = GetWorld()
+    if world == 2 then return QuestData.Sea2 end
+    if world == 3 then return QuestData.Sea3 end
     if team and team:lower():find("marine") then
         return QuestData.Marine
     end
@@ -480,6 +625,9 @@ end
 
 local function GetTierIndex(level)
     local path = GetQuestPath(GetPlayerData().team)
+    -- Past the Sea 2 cap (1500) the player farms the last normal Sea 2 tier.
+    if GetWorld() == 2 and level > 1499 then level = 1450 end
+    if path[1] and level < path[1].LevelReq then return 1, path end
     for i, quest in ipairs(path) do
         if level >= quest.LevelReq and level <= quest.MaxLevel then
             return i, path
@@ -563,6 +711,7 @@ end
 local function Singularize(name)
     local head, tail = name:match("^(.-)(%S+)$")
     if not tail then return name end
+    if tail:lower() == "zombies" then return head .. tail:sub(1, -2) end
     if #tail > 3 and tail:sub(-3) == "ies" then
         tail = tail:sub(1, -4) .. "y"
     elseif #tail > 3 and tail:sub(-3) == "ses" then
@@ -803,7 +952,7 @@ end
 
 -- force = true lets non-farm features (Shop / Raids / Dungeons) use the
 -- same smooth Redz travel even when the farm toggles are off.
-local function TravelTo(targetPos, speedOverride, force)
+local function TravelTo(targetPos, speedOverride, force, abortFn)
     if typeof(targetPos) == "CFrame" then
         targetPos = targetPos.Position
     end
@@ -846,6 +995,7 @@ local function TravelTo(targetPos, speedOverride, force)
             -- toggle off; every other mode keeps the original behaviour.
             if _G.__BossFarmActive and _G.__BossStop then break end
             if not force and not (_G.AutoFarmLevel or _G.AutoFarmNearest or _G.__BossFarmActive) then break end
+            if abortFn and abortFn() then break end
 
             local char = GetCharacter()
             local hum = GetHumanoid()
@@ -1119,6 +1269,39 @@ function MobMagnetLoop()
 end
 
 --========================================================--
+--  Submerged Island (Sea 3, level 2600+)
+--  Same route the reference script uses: go to the submarine worker
+--  at the Tiki outpost, then ask him to travel to the island.
+--========================================================--
+local SUBMERGED_GATE = Vector3.new(-16269.70, 25.23, 1373.66)
+local LastSubmergedTry = 0
+
+local function EnterSubmerged(tier)
+    local hrp = GetHumanoidRootPart()
+    if not (hrp and tier) then return false end
+    local ref = tier.GiverPos or tier.Spawn
+    if not ref then return false end
+    if (ref - hrp.Position).Magnitude <= 10000 then return true end
+    if os.clock() - LastSubmergedTry < 8 then return false end
+    LastSubmergedTry = os.clock()
+
+    print("[AutoFarm] Travelling to the Submerged Island")
+    if (SUBMERGED_GATE - hrp.Position).Magnitude > 150 then
+        TravelTo(SUBMERGED_GATE + Vector3.new(0, 5, 0))
+    end
+    if not (_G.AutoFarmLevel and IsAlive()) then return false end
+    task.wait(2)
+    pcall(function()
+        local remote = NetFolder:FindFirstChild("RF/SubmarineWorkerSpeak")
+        if remote then remote:InvokeServer("TravelToSubmergedIsland") end
+    end)
+    task.wait(2)
+
+    hrp = GetHumanoidRootPart()
+    return hrp ~= nil and (ref - hrp.Position).Magnitude <= 10000
+end
+
+--========================================================--
 --  Quest taking
 --========================================================--
 local function AbandonCurrentQuest(reason)
@@ -1157,6 +1340,11 @@ end
 
 local function EnsureQuest(tier)
     if not tier then return false end
+
+    -- Submerged Island quests can only be taken once we are down there.
+    if tier.Submerged and not EnterSubmerged(tier) then
+        return false
+    end
 
     local q = GetQuestInfo()
 
@@ -1269,8 +1457,9 @@ local function KillTarget(target, mode)
             return _G.AutoFarmNearest == true
                 and _G.AutoFarmLevel ~= true
                 and _G.__BossFarmActive ~= true
+                and _G.__FruitBusy ~= true
         end
-        return _G.AutoFarmLevel == true and _G.__BossFarmActive ~= true
+        return _G.AutoFarmLevel == true and _G.__BossFarmActive ~= true and _G.__FruitBusy ~= true
     end
 
     -- Hover anchor. It is captured once and only nudged when the NPC
@@ -1441,7 +1630,7 @@ function NearestFarmLoop()
     while _G.AutoFarmNearest do
         local ok, err = pcall(function()
             -- Level farm (and boss farming) has priority; just idle.
-            if _G.AutoFarmLevel or _G.__BossFarmActive then
+            if _G.AutoFarmLevel or _G.__BossFarmActive or _G.__FruitBusy then
                 task.wait(0.3)
                 return
             end
@@ -1490,7 +1679,7 @@ local function FarmTier(tier, levelIndex, budget)
 
     while _G.AutoFarmLevel and IsAlive() and os.clock() < endTime do
         -- Boss farming uses the same character; yield until it finishes.
-        if _G.__BossFarmActive then return "paused" end
+        if _G.__BossFarmActive or _G.__FruitBusy then return "paused" end
 
         local data = GetPlayerData()
         local nowIndex = GetTierIndex(data.level)
@@ -1552,7 +1741,18 @@ local function FarmTier(tier, levelIndex, budget)
                 local point = points[cursor]
                 local dist = (point - myHrp.Position).Magnitude
 
-                if dist > 120 then
+                -- Submerged Island: never tween across the sea, use the submarine.
+                local blocked = false
+                if tier.Submerged and dist > 10000 then
+                    EnterSubmerged(tier)
+                    myHrp = GetHumanoidRootPart()
+                    if myHrp then dist = (point - myHrp.Position).Magnitude end
+                    blocked = dist > 10000
+                end
+
+                if blocked then
+                    task.wait(1.5)
+                elseif dist > 120 then
                     -- Very long trip (Fishman Island / Sky Islands): use the
                     -- game's own island entrance like a normal player.
                     if tier.Entrance and dist > 2500 and os.clock() - lastEntrance > 10 then
@@ -1623,7 +1823,7 @@ function AutoFarmLevel()
             end
 
             -- Boss farming uses the same character; idle until it stops.
-            if _G.__BossFarmActive then
+            if _G.__BossFarmActive or _G.__FruitBusy then
                 task.wait(0.4)
                 return
             end
@@ -1725,14 +1925,6 @@ local function Notify(Title, Message)
     end)
 end
 
--- 1 = Sea 1, 2 = Sea 2, 3 = Sea 3 (same PlaceIds the game uses)
-local function GetWorld()
-    local placeId = game.PlaceId
-    if placeId == 4442272183 or placeId == 79091703265657 then return 2 end
-    if placeId == 7449423635 or placeId == 100117331123089 then return 3 end
-    return 1
-end
-
 local function GetBP(name)
     local char = GetCharacter()
     local backpack = LocalPlayer:FindFirstChild("Backpack")
@@ -1811,30 +2003,61 @@ local function FireProximityPrompt(prompt)
 end
 
 --========================================================--
---  Boss section (Sea 1)
---  Lists the bosses that are actually alive in the workspace,
+--  Boss section (Sea 1 / Sea 2 / Sea 3)
+--  Each sea has its own boss list (positions from the reference
+--  script). Lists the bosses that are actually alive in the workspace,
 --  then travels with the normal Redz tween (no teleports) and
 --  kills them through the same combat path as the level farm.
 --========================================================--
-local Sea1Bosses = {
-    {Name = "Gorilla King",  Match = "The Gorilla King", Order = 1,  Pos = Vector3.new(-1193.9, 10.7, -549.8)},
-    {Name = "Chef",                                      Order = 2,  Pos = Vector3.new(-1120.5, 54.7, 4121.2)},
-    {Name = "Yeti",                                      Order = 3,  Pos = Vector3.new(1181.7, 104.0, -1616.9)},
-    {Name = "Mob Boss",                                  Order = 4,  Pos = Vector3.new(-2880.7, 6.7, 5430.9)},
-    {Name = "Vice Admiral",                              Order = 5,  Pos = Vector3.new(-5010.8, 15.1, 4383.7)},
-    {Name = "Saber Expert",                              Order = 6,  Pos = Vector3.new(-1527.2, 34.1, -33.2)},
-    {Name = "Warden",                                    Order = 7,  Pos = Vector3.new(5278.0, 2.1, 944.1)},
-    {Name = "Magma Admiral",                             Order = 8,  Pos = Vector3.new(-5625.7, 55.4, 8623.0)},
-    {Name = "Fishman Lord",                              Order = 9,  Pos = Vector3.new(61352.9, 67.2, 1029.1)},
-    {Name = "Wysper",                                    Order = 10, Pos = Vector3.new(-6271.6, 5472.8, 1887.8)},
-    {Name = "Thunder God",                               Order = 11, Pos = Vector3.new(-7125.4, 5596.1, 111.5)},
-    {Name = "Cyborg",                                    Order = 12, Pos = Vector3.new(6252.4, 9.3, 4941.4)},
-    {Name = "Ice Admiral",                               Order = 13, Pos = Vector3.new(1212.4, 20.4, -1429.6)},
+local BossLists = {
+    [1] = {
+        {Name = "Gorilla King",  Match = "The Gorilla King", Order = 1,  Pos = Vector3.new(-1193.9, 10.7, -549.8)},
+        {Name = "Chef",                                      Order = 2,  Pos = Vector3.new(-1120.5, 54.7, 4121.2)},
+        {Name = "Yeti",                                      Order = 3,  Pos = Vector3.new(1181.7, 104.0, -1616.9)},
+        {Name = "Mob Boss",                                  Order = 4,  Pos = Vector3.new(-2880.7, 6.7, 5430.9)},
+        {Name = "Vice Admiral",                              Order = 5,  Pos = Vector3.new(-5010.8, 15.1, 4383.7)},
+        {Name = "Saber Expert",                              Order = 6,  Pos = Vector3.new(-1527.2, 34.1, -33.2)},
+        {Name = "Warden",                                    Order = 7,  Pos = Vector3.new(5278.0, 2.1, 944.1)},
+        {Name = "Magma Admiral",                             Order = 8,  Pos = Vector3.new(-5625.7, 55.4, 8623.0)},
+        {Name = "Fishman Lord",                              Order = 9,  Pos = Vector3.new(61352.9, 67.2, 1029.1)},
+        {Name = "Wysper",                                    Order = 10, Pos = Vector3.new(-6271.6, 5472.8, 1887.8)},
+        {Name = "Thunder God",                               Order = 11, Pos = Vector3.new(-7125.4, 5596.1, 111.5)},
+        {Name = "Cyborg",                                    Order = 12, Pos = Vector3.new(6252.4, 9.3, 4941.4)},
+        {Name = "Ice Admiral",                               Order = 13, Pos = Vector3.new(1212.4, 20.4, -1429.6)},
+    },
+    [2] = {
+        {Name = "Diamond",              Order = 1,  Pos = Vector3.new(-1576.72, 198.59, 13.72)},
+        {Name = "Jeremy",               Order = 2,  Pos = Vector3.new(2006.93, 448.96, 853.98)},
+        {Name = "Fajita",               Order = 3,  Pos = Vector3.new(-2172.74, 103.32, -4015.03)},
+        {Name = "Don Swan",             Order = 4,  Pos = Vector3.new(2286.2, 15.18, 863.84)},
+        {Name = "Smoke Admiral",        Order = 5,  Pos = Vector3.new(-5275.2, 20.76, -5260.67)},
+        {Name = "Awakened Ice Admiral", Order = 6,  Pos = Vector3.new(6403.54, 340.3, -6894.56)},
+        {Name = "Tide Keeper",          Order = 7,  Pos = Vector3.new(-3795.64, 105.89, -11421.31)},
+        {Name = "Darkbeard",            Order = 8,  Pos = Vector3.new(3677.08, 62.75, -3144.83)},
+        {Name = "Cursed Captain",       Order = 9,  Pos = Vector3.new(916.93, 181.09, 33422)},
+        {Name = "Order",                Order = 10, Pos = Vector3.new(-6217.2, 28.05, -5053.14)},
+    },
+    [3] = {
+        {Name = "Stone",                Order = 1,  Pos = Vector3.new(-1027.65, 92.4, 6578.85)},
+        {Name = "Hydra Leader",         Order = 2,  Pos = Vector3.new(5821.9, 1019.1, -73.72)},
+        {Name = "Kilo Admiral",         Order = 3,  Pos = Vector3.new(2764.22, 432.46, -7144.46)},
+        {Name = "Captain Elephant",     Order = 4,  Pos = Vector3.new(-13376.76, 433.29, -8071.39)},
+        {Name = "Beautiful Pirate",     Order = 5,  Pos = Vector3.new(5283.61, 22.56, -110.78)},
+        {Name = "Cake Queen",           Order = 6,  Pos = Vector3.new(-678.65, 381.35, -11114.2)},
+        {Name = "Longma",               Order = 7,  Pos = Vector3.new(-10238.88, 389.79, -9549.79)},
+        {Name = "Soul Reaper",          Order = 8,  Pos = Vector3.new(-9524.79, 315.8, 6655.72)},
+    },
 }
 
+local function CurrentBossList()
+    return BossLists[GetWorld()] or BossLists[1]
+end
+
 local BossByName = {}
-for _, def in ipairs(Sea1Bosses) do
-    BossByName[def.Name] = def
+for _, list in pairs(BossLists) do
+    for _, def in ipairs(list) do
+        BossByName[def.Name] = def
+    end
 end
 
 -- Separate-island bosses: take the game's own entrance warp first
@@ -1843,6 +2066,12 @@ local BossEntrances = {
     ["Fishman Lord"] = Vector3.new(61163.85, 11.68, 1819.78),
     ["Wysper"]       = Vector3.new(-7894.62, 5547.14, -380.29),
     ["Thunder God"]  = Vector3.new(-7894.62, 5547.14, -380.29),
+    -- Sea 2
+    ["Don Swan"]         = Vector3.new(2285, 15, 905),
+    ["Cursed Captain"]   = Vector3.new(923.21, 126.98, 32852.83),
+    -- Sea 3
+    ["Hydra Leader"]     = Vector3.new(5643.45, 1013.09, -340.51),
+    ["Beautiful Pirate"] = Vector3.new(5314.55, 22.56, -127.07),
 }
 
 local BossSeenAt = {}
@@ -1882,7 +2111,7 @@ local function ScanSpawnedBosses()
     local found = {}
     local now = os.clock()
 
-    for _, def in ipairs(Sea1Bosses) do
+    for _, def in ipairs(CurrentBossList()) do
         local model, hrp, humanoid = FindBossModel(def)
         if model then
             BossSeenAt[def.Name] = BossSeenAt[def.Name] or now
@@ -1911,19 +2140,12 @@ local function SetBossStatus(list)
         names[#names + 1] = entry.def.Name
     end
     BossStatus:Set(
-        string.format("Spawned Bosses (Sea 1) - %d", #list),
+        string.format("Spawned Bosses (Sea %d) - %d", GetWorld(), #list),
         #names > 0 and table.concat(names, ", ") or "None spawned right now."
     )
 end
 
 local function BossRefresh(announce)
-    if GetWorld() ~= 1 then
-        if BossDropdown then BossDropdown:Set({}, false) end
-        if BossStatus then BossStatus:Set("Spawned Bosses", "Available in Sea 1 only.") end
-        if announce then Notify("Boss Scanner", "Boss scanning is Sea 1 only.") end
-        return {}
-    end
-
     local list = ScanSpawnedBosses()
     local options = {}
     for _, entry in ipairs(list) do
@@ -1940,7 +2162,7 @@ local function BossRefresh(announce)
         if #list > 0 then
             Notify("Boss Scanner", string.format("%d boss(es) spawned.", #list))
         else
-            Notify("Boss Scanner", "No Sea 1 bosses spawned right now.")
+            Notify("Boss Scanner", string.format("No Sea %d bosses spawned right now.", GetWorld()))
         end
     end
 
@@ -2036,22 +2258,21 @@ local function BossFarmSelectedLoop()
     -- Runs until the toggle is switched off (or Auto Farm All takes over).
     while _G.AutoFarmSelectedBoss and not _G.AutoFarmAllBosses do
         local ok, err = pcall(function()
-            if GetWorld() ~= 1 then
-                if not warnedWorld then
-                    warnedWorld = true
-                    Notify("Boss Farm", "Boss farming is available in Sea 1 only.")
-                end
-                task.wait(2)
-                return
-            end
-            warnedWorld = false
-
             if not IsAlive() then
                 task.wait(0.8)
                 return
             end
 
             local def = _G.SelectedBossDef
+            -- A boss picked in another sea (or left over from before a sea
+            -- change) is not in this sea's list: ignore it.
+            if def then
+                local inSea = false
+                for _, d in ipairs(CurrentBossList()) do
+                    if d == def then inSea = true break end
+                end
+                if not inSea then def = nil end
+            end
             if not def then
                 task.wait(0.5)
                 return
@@ -2101,16 +2322,6 @@ local function BossFarmAllLoop()
 
     while _G.AutoFarmAllBosses do
         local ok, err = pcall(function()
-            if GetWorld() ~= 1 then
-                if not warnedWorld then
-                    warnedWorld = true
-                    Notify("Boss Farm", "Boss farming is available in Sea 1 only.")
-                end
-                task.wait(2)
-                return
-            end
-            warnedWorld = false
-
             if not IsAlive() then
                 task.wait(0.8)
                 return
@@ -2170,7 +2381,7 @@ end
 FarmTab:AddSection("Boss")
 
 BossStatus = FarmTab:AddParagraph({
-    Title = "Spawned Bosses (Sea 1)",
+    Title = "Spawned Bosses (Sea " .. GetWorld() .. ")",
     Text = "Press Refresh to scan the server."
 })
 
@@ -2191,7 +2402,7 @@ BossDropdown = FarmTab:AddDropdown({
 
 FarmTab:AddButton({
     Name = "Refresh Boss List",
-    Description = "Re-scan for spawned Sea 1 bosses",
+    Description = "Re-scan for bosses spawned in this sea",
     Callback = function()
         BossRefresh(true)
     end
@@ -2211,10 +2422,6 @@ SelectedBossToggle = FarmTab:AddToggle({
                 if SelectedBossToggle then SelectedBossToggle:Set(false) end
             end
 
-            if GetWorld() ~= 1 then
-                reject("Boss farming is available in Sea 1 only.")
-                return
-            end
             if not _G.SelectedBossDef then
                 reject("Pick a spawned boss from the dropdown first.")
                 return
@@ -2297,9 +2504,7 @@ task.spawn(function()
     while _G.__BossScanGen == bossScanGen do
         task.wait(4)
         if _G.__BossScanGen ~= bossScanGen then break end
-        if GetWorld() == 1 then
-            SetBossStatus(ScanSpawnedBosses())
-        end
+        SetBossStatus(ScanSpawnedBosses())
     end
 end)
 
@@ -2689,6 +2894,246 @@ end)
 --========================================================--
 --  Raids & Dungeons tab
 --========================================================--
+--========================================================--
+--  Fruit tab
+--  Auto Random Fruit  : buys a random fruit straight from the fruit
+--                       dealer remote (no walking to the NPC).
+--  Auto Store Fruit   : stores every fruit in the backpack.
+--  Auto Collect Fruit : tweens (no teleport) to fruits spawned on the
+--                       map. Farming pauses while it is flying.
+--========================================================--
+local FruitTab = Window:MakeTab({"Fruit", "apple"})
+
+do
+    _G.__FruitGen = (_G.__FruitGen or 0) + 1
+    local gen = _G.__FruitGen
+    local failedUntil = setmetatable({}, {__mode = "k"})
+    local stats = {collected = 0, stored = 0}
+
+    local function IsFruitTool(obj)
+        if not obj or not obj:IsA("Tool") then return false end
+        if not obj:FindFirstChild("Handle") then return false end
+        if obj:GetAttribute("OriginalName") then return true end
+        if obj:FindFirstChild("EatRemote") then return true end
+        if obj.ToolTip == "Blox Fruit" then return true end
+        return tostring(obj.Name):lower():find("fruit") ~= nil
+    end
+
+    local function GroundFruits()
+        local list = {}
+        local function scan(folder)
+            if not folder then return end
+            for _, obj in ipairs(folder:GetChildren()) do
+                if IsFruitTool(obj) then list[#list + 1] = obj end
+            end
+        end
+        scan(Workspace)
+        scan(Workspace:FindFirstChild("Fruits"))
+        return list
+    end
+
+    local FruitStatus = FruitTab:AddParagraph({
+        Title = "Fruit Status",
+        Text = "Idle."
+    })
+
+    local function RefreshStatus()
+        local ok = pcall(function()
+            FruitStatus:Set(
+                "Fruit Status",
+                string.format("On map: %d | Collected: %d | Stored: %d",
+                    #GroundFruits(), stats.collected, stats.stored)
+            )
+        end)
+        return ok
+    end
+
+    ----------------------------------------------------------
+    --  Random fruit
+    ----------------------------------------------------------
+    FruitTab:AddSection("Random Fruit")
+
+    FruitTab:AddToggle({
+        Name = "Auto Random Fruit",
+        Description = "Buys a random fruit from the dealer remote (no walking)",
+        Default = false,
+        Callback = function(Value)
+            _G.AutoRandomFruit = Value
+        end
+    })
+
+    FruitTab:AddButton({
+        Name = "Random Fruit Once",
+        Description = "Buy one random fruit now",
+        Callback = function()
+            pcall(function() CommF:InvokeServer("Cousin", "Buy") end)
+        end
+    })
+
+    task.spawn(function()
+        while _G.__FruitGen == gen do
+            task.wait(1)
+            if _G.AutoRandomFruit then
+                pcall(function()
+                    local bp = LocalPlayer:FindFirstChild("Backpack")
+                    -- Do not overfill the backpack when Auto Store is off.
+                    if bp and #bp:GetChildren() < 20 then
+                        CommF:InvokeServer("Cousin", "Buy")
+                    end
+                end)
+            end
+        end
+    end)
+
+    ----------------------------------------------------------
+    --  Store fruit
+    ----------------------------------------------------------
+    FruitTab:AddSection("Storage")
+
+    local function StoreBackpackFruits()
+        local bp = LocalPlayer:FindFirstChild("Backpack")
+        if not bp then return end
+        for _, tool in ipairs(bp:GetChildren()) do
+            if tool:IsA("Tool") and tool:FindFirstChild("EatRemote", true) then
+                local original = tool:GetAttribute("OriginalName") or tool.Name
+                local ok, res = pcall(function()
+                    return CommF:InvokeServer("StoreFruit", original, tool)
+                end)
+                if ok then stats.stored = stats.stored + 1 end
+            end
+        end
+    end
+
+    FruitTab:AddToggle({
+        Name = "Auto Store Fruit",
+        Description = "Stores every fruit in your backpack",
+        Default = false,
+        Callback = function(Value)
+            _G.AutoStoreFruit = Value
+        end
+    })
+
+    FruitTab:AddButton({
+        Name = "Store Fruits Now",
+        Description = "Store everything in the backpack once",
+        Callback = function()
+            StoreBackpackFruits()
+        end
+    })
+
+    task.spawn(function()
+        while _G.__FruitGen == gen do
+            task.wait(1)
+            if _G.AutoStoreFruit then
+                pcall(StoreBackpackFruits)
+            end
+        end
+    end)
+
+    ----------------------------------------------------------
+    --  Collect fruit (tween only, never a direct teleport)
+    ----------------------------------------------------------
+    FruitTab:AddSection("Collect")
+
+    FruitTab:AddToggle({
+        Name = "Auto Collect Fruit",
+        Description = "Tweens to fruits that spawned on the map",
+        Default = false,
+        Callback = function(Value)
+            _G.AutoCollectFruit = Value
+        end
+    })
+
+    local function NearestFruit(hrp)
+        local best, bestDist = nil, math.huge
+        local now = os.clock()
+        for _, fruit in ipairs(GroundFruits()) do
+            local handle = fruit:FindFirstChild("Handle")
+            if handle and not (failedUntil[fruit] and failedUntil[fruit] > now) then
+                local d = (handle.Position - hrp.Position).Magnitude
+                if d < bestDist then
+                    best, bestDist = fruit, d
+                end
+            end
+        end
+        return best, bestDist
+    end
+
+    local function CollectOne()
+        local hrp = GetHumanoidRootPart()
+        if not (hrp and IsAlive()) then return false end
+
+        local fruit = NearestFruit(hrp)
+        if not fruit then return false end
+
+        _G.__FruitBusy = true
+        -- Let a running KillTarget release the character first, so the two
+        -- tweens never overlap.
+        task.wait(0.35)
+
+        local fruitName = fruit.Name
+        local picked = false
+
+        for _ = 1, 3 do
+            local handle = fruit:FindFirstChild("Handle")
+            hrp = GetHumanoidRootPart()
+            if not (fruit.Parent and handle and hrp and IsAlive()) then break end
+            if not _G.AutoCollectFruit then break end
+
+            if (handle.Position - hrp.Position).Magnitude > 6 then
+                TravelTo(handle.Position, nil, true, function()
+                    return not _G.AutoCollectFruit or not fruit.Parent or not IsAlive()
+                end)
+            end
+
+            task.wait(0.4)
+            if not fruit.Parent then break end
+        end
+
+        if fruit.Parent then
+            -- Could not reach it (stuck / blocked): skip it for a while.
+            failedUntil[fruit] = os.clock() + 20
+        else
+            -- Gone from the map: only count it if it is now in our hands
+            -- (otherwise it despawned or somebody else took it).
+            local bp = LocalPlayer:FindFirstChild("Backpack")
+            local char = LocalPlayer.Character
+            picked = (bp and bp:FindFirstChild(fruitName) ~= nil)
+                or (char and char:FindFirstChild(fruitName) ~= nil)
+                or false
+        end
+
+        if picked then
+            stats.collected = stats.collected + 1
+            Notify("Fruit", "Collected " .. tostring(fruitName))
+        end
+
+        _G.__FruitBusy = false
+        return picked
+    end
+
+    task.spawn(function()
+        while _G.__FruitGen == gen do
+            task.wait(0.5)
+            if _G.AutoCollectFruit and not _G.__BossFarmActive then
+                local ok, err = pcall(CollectOne)
+                if not ok then
+                    _G.__FruitBusy = false
+                    print("[Fruit] Error: " .. tostring(err))
+                end
+            end
+        end
+        _G.__FruitBusy = false
+    end)
+
+    task.spawn(function()
+        while _G.__FruitGen == gen do
+            RefreshStatus()
+            task.wait(2)
+        end
+    end)
+end
+
 local RaidTab = Window:MakeTab({"Raids & Dungeons", "skull"})
 
 _G.SelectChip = _G.SelectChip or "Flame"
@@ -3597,6 +4042,700 @@ RaidTab:AddButton({
 })
 
 --========================================================--
+--  ESP & Stats tab (ported from the reference Blox Fruit
+--  script, adapted to Redz Hub's services / redzlib API).
+--  Everything is wrapped in pcall so a failure here can
+--  never break the existing Farm / Shop / Fruit / Raid tabs.
+--========================================================--
+local StatsTab = Window:MakeTab({"ESP & Stats", "eye"})
+
+-- ---- Stats upgrade helpers (Redz Hub uses CommF directly) ----
+local function RedzStatsSetings(stat, amount)
+    pcall(function()
+        local data = LocalPlayer:FindFirstChild("Data")
+        local points = data and data:FindFirstChild("Points")
+        if not (points and points.Value ~= 0) then return end
+        local statName = stat
+        if stat == "Devil" then statName = "Demon Fruit" end
+        CommF:InvokeServer("AddPoint", statName, amount)
+    end)
+end
+
+local StatsValue = 10
+
+StatsTab:AddSection("Stats Upgrade")
+
+StatsTab:AddSlider({
+    Name = "Stats Value",
+    Default = 10,
+    Min = 0,
+    Max = 1000,
+    Callback = function(Value)
+        StatsValue = Value
+    end
+})
+
+local function SpawnStatLoop(flag, stat)
+    task.spawn(function()
+        while task.wait(0.1) do
+            if _G[flag] then
+                RedzStatsSetings(stat, StatsValue)
+            end
+        end
+    end)
+end
+
+StatsTab:AddToggle({
+    Name = "Auto Melee",
+    Default = false,
+    Callback = function(Value) _G.Auto_Melee = Value end
+})
+SpawnStatLoop("Auto_Melee", "Melee")
+
+StatsTab:AddToggle({
+    Name = "Auto Sword",
+    Default = false,
+    Callback = function(Value) _G.Auto_Sword = Value end
+})
+SpawnStatLoop("Auto_Sword", "Sword")
+
+StatsTab:AddToggle({
+    Name = "Auto Gun",
+    Default = false,
+    Callback = function(Value) _G.Auto_Gun = Value end
+})
+SpawnStatLoop("Auto_Gun", "Gun")
+
+StatsTab:AddToggle({
+    Name = "Auto Blox Fruit",
+    Default = false,
+    Callback = function(Value) _G.Auto_DevilFruit = Value end
+})
+SpawnStatLoop("Auto_DevilFruit", "Devil")
+
+StatsTab:AddToggle({
+    Name = "Auto Defense",
+    Default = false,
+    Callback = function(Value) _G.Auto_Defense = Value end
+})
+SpawnStatLoop("Auto_Defense", "Defense")
+
+-- ---- ESP section ----
+StatsTab:AddSection("ESP")
+
+local NumberESP = math.random(1, 1000000)
+local PlayerESPEnabled = false
+local IslandESPEnabled = false
+local FruitESPEnabled = false
+local FlowerESPEnabled = false
+local ChestESPEnabled = false
+local GearESPEnabled = false
+local AdvDealerESPEnabled = false
+local HakiColorESPEnabled = false
+local BerryESPEnabled = false
+
+local function isnil(obj) return obj == nil end
+local function round(num) return math.floor(tonumber(num) + 0.5) end
+
+local function LocalHead()
+    local char = LocalPlayer.Character
+    return char and char:FindFirstChild("Head")
+end
+
+local function UpdatePlayerESP()
+    for _, player in pairs(Players:GetChildren()) do
+        pcall(function()
+            if not isnil(player.Character) and player ~= LocalPlayer then
+                local head = player.Character:FindFirstChild("Head")
+                local hum = player.Character:FindFirstChildOfClass("Humanoid")
+                if head and hum and PlayerESPEnabled then
+                    if not head:FindFirstChild("NameESP" .. NumberESP) then
+                        local billboard = Instance.new("BillboardGui", head)
+                        billboard.Name = "NameESP" .. NumberESP
+                        billboard.ExtentsOffset = Vector3.new(0, 1, 0)
+                        billboard.Size = UDim2.new(1, 200, 1, 45)
+                        billboard.Adornee = head
+                        billboard.AlwaysOnTop = true
+
+                        local textLabel = Instance.new("TextLabel", billboard)
+                        textLabel.Font = Enum.Font.Code
+                        textLabel.TextSize = 14
+                        textLabel.TextWrapped = true
+                        textLabel.Size = UDim2.new(1, 0, 1, 0)
+                        textLabel.TextYAlignment = Enum.TextYAlignment.Top
+                        textLabel.BackgroundTransparency = 1
+                        textLabel.TextStrokeTransparency = 0.5
+
+                        local hpPercent = round((hum.Health * 100) / hum.MaxHealth)
+                        local myHead = LocalHead()
+                        local distance = myHead and round((myHead.Position - head.Position).Magnitude / 3) or 0
+                        textLabel.Text = player.Name .. "\n" .. hpPercent .. "% " .. distance .. "M"
+
+                        if player.Team == LocalPlayer.Team then
+                            textLabel.TextColor3 = Color3.fromRGB(0, 0, 255)
+                        else
+                            textLabel.TextColor3 = Color3.fromRGB(255, 0, 0)
+                        end
+                    else
+                        local label = head["NameESP" .. NumberESP].TextLabel
+                        local hpPercent = round((hum.Health * 100) / hum.MaxHealth)
+                        local myHead = LocalHead()
+                        local distance = myHead and round((myHead.Position - head.Position).Magnitude / 3) or 0
+                        label.Text = player.Name .. "\n" .. hpPercent .. "% " .. distance .. "M"
+                    end
+                end
+            end
+        end)
+    end
+end
+
+local function UpdateIslandESP()
+    local __locs = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("Locations")
+    for _, location in pairs(__locs and __locs:GetChildren() or {}) do
+        pcall(function()
+            if IslandESPEnabled and location.Name ~= "Sea" then
+                local myHead = LocalHead()
+                if not location:FindFirstChild("NameESP") then
+                    local billboard = Instance.new("BillboardGui", location)
+                    billboard.Name = "NameESP"
+                    billboard.ExtentsOffset = Vector3.new(0, 1, 0)
+                    billboard.Size = UDim2.new(1, 200, 1, 30)
+                    billboard.Adornee = location
+                    billboard.AlwaysOnTop = true
+
+                    local textLabel = Instance.new("TextLabel", billboard)
+                    textLabel.Font = Enum.Font.Code
+                    textLabel.TextSize = 14
+                    textLabel.TextWrapped = true
+                    textLabel.Size = UDim2.new(1, 0, 1, 0)
+                    textLabel.TextYAlignment = Enum.TextYAlignment.Top
+                    textLabel.BackgroundTransparency = 1
+                    textLabel.TextStrokeTransparency = 0.5
+                    textLabel.TextColor3 = Color3.fromRGB(98, 252, 252)
+
+                    local distance = myHead and round((myHead.Position - location.Position).Magnitude / 3) or 0
+                    textLabel.Text = location.Name .. "\n" .. distance .. "M"
+                else
+                    local label = location.NameESP.TextLabel
+                    local myHead = LocalHead()
+                    local distance = myHead and round((myHead.Position - location.Position).Magnitude / 3) or 0
+                    label.Text = location.Name .. "\n" .. distance .. "M"
+                end
+            end
+        end)
+    end
+end
+
+local function UpdateFruitESP()
+    for _, obj in pairs(Workspace:GetChildren()) do
+        pcall(function()
+            if FruitESPEnabled and string.find(obj.Name, "Fruit") and obj:FindFirstChild("Handle") then
+                local myHead = LocalHead()
+                if not obj.Handle:FindFirstChild("NameESP" .. NumberESP) then
+                    local billboard = Instance.new("BillboardGui", obj.Handle)
+                    billboard.Name = "NameESP" .. NumberESP
+                    billboard.ExtentsOffset = Vector3.new(0, 1, 0)
+                    billboard.Size = UDim2.new(1, 200, 1, 30)
+                    billboard.Adornee = obj.Handle
+                    billboard.AlwaysOnTop = true
+
+                    local textLabel = Instance.new("TextLabel", billboard)
+                    textLabel.Font = Enum.Font.Code
+                    textLabel.TextSize = 14
+                    textLabel.TextWrapped = true
+                    textLabel.Size = UDim2.new(1, 0, 1, 0)
+                    textLabel.TextYAlignment = Enum.TextYAlignment.Top
+                    textLabel.BackgroundTransparency = 1
+                    textLabel.TextStrokeTransparency = 0.5
+                    textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+                    local distance = myHead and round((myHead.Position - obj.Handle.Position).Magnitude / 3) or 0
+                    textLabel.Text = obj.Name .. "\n" .. distance .. "M"
+                else
+                    local label = obj.Handle["NameESP" .. NumberESP].TextLabel
+                    local myHead = LocalHead()
+                    local distance = myHead and round((myHead.Position - obj.Handle.Position).Magnitude / 3) or 0
+                    label.Text = obj.Name .. "\n" .. distance .. "M"
+                end
+            end
+        end)
+    end
+end
+
+local function UpdateFlowerESP()
+    for _, obj in pairs(Workspace:GetChildren()) do
+        pcall(function()
+            if FlowerESPEnabled and (obj.Name == "Flower2" or obj.Name == "Flower1") then
+                local myHead = LocalHead()
+                if not obj:FindFirstChild("NameESP" .. NumberESP) then
+                    local billboard = Instance.new("BillboardGui", obj)
+                    billboard.Name = "NameESP" .. NumberESP
+                    billboard.ExtentsOffset = Vector3.new(0, 1, 0)
+                    billboard.Size = UDim2.new(1, 200, 1, 30)
+                    billboard.Adornee = obj
+                    billboard.AlwaysOnTop = true
+
+                    local textLabel = Instance.new("TextLabel", billboard)
+                    textLabel.Font = Enum.Font.Code
+                    textLabel.TextSize = 14
+                    textLabel.TextWrapped = true
+                    textLabel.Size = UDim2.new(1, 0, 1, 0)
+                    textLabel.TextYAlignment = Enum.TextYAlignment.Top
+                    textLabel.BackgroundTransparency = 1
+                    textLabel.TextStrokeTransparency = 0.5
+                    textLabel.TextColor3 = Color3.fromRGB(88, 214, 252)
+
+                    local flowerName = (obj.Name == "Flower1") and "Blue Flower" or "Red Flower"
+                    local distance = myHead and round((myHead.Position - obj.Position).Magnitude / 3) or 0
+                    textLabel.Text = flowerName .. "\n" .. distance .. "M"
+                else
+                    local label = obj["NameESP" .. NumberESP].TextLabel
+                    local flowerName = (obj.Name == "Flower1") and "Blue Flower" or "Red Flower"
+                    local myHead = LocalHead()
+                    local distance = myHead and round((myHead.Position - obj.Position).Magnitude / 3) or 0
+                    label.Text = flowerName .. "\n" .. distance .. "M"
+                end
+            end
+        end)
+    end
+end
+
+local function UpdateChestESP()
+    local CollectionService = game:GetService("CollectionService")
+    local Chests = CollectionService:GetTagged("_ChestTagged")
+
+    if not ChestESPEnabled then
+        for _, chest in ipairs(Chests) do
+            pcall(function()
+                local attachment = chest:FindFirstChild("ChestESPAttachment")
+                if attachment then attachment:Destroy() end
+            end)
+        end
+        return
+    end
+
+    for _, chest in ipairs(Chests) do
+        pcall(function()
+            local chestPos = chest:GetPivot().Position
+            local myHead = LocalHead()
+            local distance = myHead and round((myHead.Position - chestPos).Magnitude / 3) or 0
+            local chestName = chest.Name:gsub("Label", "")
+
+            local attachment = chest:FindFirstChild("ChestESPAttachment")
+            if not attachment then
+                attachment = Instance.new("Attachment")
+                attachment.Name = "ChestESPAttachment"
+                attachment.Parent = chest
+                attachment.Position = Vector3.new(0, 3, 0)
+
+                local billboard = Instance.new("BillboardGui", attachment)
+                billboard.Name = "NameESP"
+                billboard.Size = UDim2.new(0, 200, 0, 30)
+                billboard.Adornee = attachment
+                billboard.ExtentsOffset = Vector3.new(0, 1, 0)
+                billboard.AlwaysOnTop = true
+
+                local textLabel = Instance.new("TextLabel", billboard)
+                textLabel.Font = Enum.Font.Code
+                textLabel.TextSize = 14
+                textLabel.TextWrapped = true
+                textLabel.Size = UDim2.new(1, 0, 1, 0)
+                textLabel.TextYAlignment = Enum.TextYAlignment.Top
+                textLabel.BackgroundTransparency = 1
+                textLabel.TextStrokeTransparency = 0.5
+                textLabel.TextColor3 = Color3.fromRGB(80, 245, 245)
+                textLabel.Text = "[" .. chestName .. "] " .. distance .. "M"
+            else
+                if attachment:FindFirstChild("NameESP") then
+                    attachment.NameESP.TextLabel.Text = "[" .. chestName .. "] " .. distance .. "M"
+                end
+            end
+        end)
+    end
+end
+
+local function UpdateGearESP()
+    local MysticIsland = Workspace.Map:FindFirstChild("MysticIsland")
+    if MysticIsland then
+        for _, part in pairs(MysticIsland:GetDescendants()) do
+            pcall(function()
+                if GearESPEnabled and part.Name == "Part" and part.Material == Enum.Material.Neon then
+                    local myHead = LocalHead()
+                    if not part:FindFirstChild("NameESP") then
+                        local billboard = Instance.new("BillboardGui", part)
+                        billboard.Name = "NameESP"
+                        billboard.ExtentsOffset = Vector3.new(0, 1, 0)
+                        billboard.Size = UDim2.new(1, 200, 1, 30)
+                        billboard.Adornee = part
+                        billboard.AlwaysOnTop = true
+
+                        local textLabel = Instance.new("TextLabel", billboard)
+                        textLabel.Font = Enum.Font.Code
+                        textLabel.TextSize = 14
+                        textLabel.TextWrapped = true
+                        textLabel.Size = UDim2.new(1, 0, 1, 0)
+                        textLabel.TextYAlignment = Enum.TextYAlignment.Top
+                        textLabel.BackgroundTransparency = 1
+                        textLabel.TextStrokeTransparency = 0.5
+                        textLabel.TextColor3 = Color3.fromRGB(80, 245, 245)
+
+                        local distance = myHead and round((myHead.Position - part.Position).Magnitude / 3) or 0
+                        textLabel.Text = "Gear\n" .. distance .. "M"
+                    else
+                        local label = part.NameESP.TextLabel
+                        local myHead = LocalHead()
+                        local distance = myHead and round((myHead.Position - part.Position).Magnitude / 3) or 0
+                        label.Text = "Gear\n" .. distance .. "M"
+                    end
+                end
+            end)
+        end
+    end
+end
+
+local function UpdateAdvDealerESP()
+    if AdvDealerESPEnabled then
+        local npcsFolder = ReplicatedStorage:FindFirstChild("NPCs")
+        if npcsFolder then
+            for _, npc in pairs(npcsFolder:GetChildren()) do
+                if npc.Name == "Advanced Fruit Dealer" and npc:FindFirstChild("HumanoidRootPart") then
+                    if not Workspace:FindFirstChild("AdvESP") then
+                        local part = Instance.new("Part", Workspace)
+                        part.Name = "AdvESP"
+                        part.Transparency = 1
+                        part.Size = Vector3.new(1, 1, 1)
+                        part.Anchored = true
+                        part.CanCollide = false
+                        part.CFrame = npc.HumanoidRootPart.CFrame
+
+                        local billboard = Instance.new("BillboardGui", part)
+                        billboard.Name = "NameESP"
+                        billboard.ExtentsOffset = Vector3.new(0, 1, 0)
+                        billboard.Size = UDim2.new(1, 200, 1, 30)
+                        billboard.Adornee = part
+                        billboard.AlwaysOnTop = true
+
+                        local textLabel = Instance.new("TextLabel", billboard)
+                        textLabel.Font = Enum.Font.Code
+                        textLabel.TextSize = 14
+                        textLabel.TextWrapped = true
+                        textLabel.Size = UDim2.new(1, 0, 1, 0)
+                        textLabel.TextYAlignment = Enum.TextYAlignment.Top
+                        textLabel.BackgroundTransparency = 1
+                        textLabel.TextStrokeTransparency = 0.5
+                        textLabel.TextColor3 = Color3.fromRGB(80, 245, 245)
+
+                        local myHead = LocalHead()
+                        local distance = myHead and round((myHead.Position - npc.HumanoidRootPart.Position).Magnitude / 3) or 0
+                        textLabel.Text = npc.Name .. "\n" .. distance .. "M"
+                    else
+                        local part = Workspace.AdvESP
+                        part.CFrame = npc.HumanoidRootPart.CFrame
+                        if part.NameESP then
+                            local myHead = LocalHead()
+                            local distance = myHead and round((myHead.Position - npc.HumanoidRootPart.Position).Magnitude / 3) or 0
+                            part.NameESP.TextLabel.Text = npc.Name .. "\n" .. distance .. "M"
+                        end
+                    end
+                    break
+                end
+            end
+        end
+    else
+        if Workspace:FindFirstChild("AdvESP") then
+            Workspace.AdvESP:Destroy()
+        end
+    end
+end
+
+local function UpdateHakiColorESP()
+    if HakiColorESPEnabled then
+        local npcsFolder = ReplicatedStorage:FindFirstChild("NPCs")
+        if npcsFolder then
+            for _, npc in pairs(npcsFolder:GetChildren()) do
+                if npc.Name == "Barista Cousin" and npc:FindFirstChild("HumanoidRootPart") then
+                    if not Workspace:FindFirstChild("HakiESP") then
+                        local part = Instance.new("Part", Workspace)
+                        part.Name = "HakiESP"
+                        part.Transparency = 1
+                        part.Size = Vector3.new(1, 1, 1)
+                        part.Anchored = true
+                        part.CanCollide = false
+                        part.CFrame = npc.HumanoidRootPart.CFrame
+
+                        local billboard = Instance.new("BillboardGui", part)
+                        billboard.Name = "NameESP"
+                        billboard.ExtentsOffset = Vector3.new(0, 1, 0)
+                        billboard.Size = UDim2.new(1, 200, 1, 30)
+                        billboard.Adornee = part
+                        billboard.AlwaysOnTop = true
+
+                        local textLabel = Instance.new("TextLabel", billboard)
+                        textLabel.Font = Enum.Font.Code
+                        textLabel.TextSize = 14
+                        textLabel.TextWrapped = true
+                        textLabel.Size = UDim2.new(1, 0, 1, 0)
+                        textLabel.TextYAlignment = Enum.TextYAlignment.Top
+                        textLabel.BackgroundTransparency = 1
+                        textLabel.TextStrokeTransparency = 0.5
+                        textLabel.TextColor3 = Color3.fromRGB(80, 245, 245)
+
+                        local myHead = LocalHead()
+                        local distance = myHead and round((myHead.Position - npc.HumanoidRootPart.Position).Magnitude / 3) or 0
+                        textLabel.Text = npc.Name .. "\n" .. distance .. "M"
+                    else
+                        local part = Workspace.HakiESP
+                        part.CFrame = npc.HumanoidRootPart.CFrame
+                        if part.NameESP then
+                            local myHead = LocalHead()
+                            local distance = myHead and round((myHead.Position - npc.HumanoidRootPart.Position).Magnitude / 3) or 0
+                            part.NameESP.TextLabel.Text = npc.Name .. "\n" .. distance .. "M"
+                        end
+                    end
+                    break
+                end
+            end
+        end
+    else
+        if Workspace:FindFirstChild("HakiESP") then
+            Workspace.HakiESP:Destroy()
+        end
+    end
+end
+
+local function UpdateBerryESP()
+    local CollectionService = game:GetService("CollectionService")
+    local Bushes = CollectionService:GetTagged("BerryBush")
+
+    if not BerryESPEnabled then
+        for _, obj in pairs(Workspace:GetChildren()) do
+            if obj:IsA("Part") and obj.Name:match("BerryESP_.*") then
+                obj:Destroy()
+            end
+        end
+        return
+    end
+
+    for _, bush in ipairs(Bushes) do
+        pcall(function()
+            local bushPos = bush.Parent:GetPivot().Position
+            local myHead = LocalHead()
+
+            for attrName, attrValue in pairs(bush:GetAttributes()) do
+                if attrValue then
+                    local partName = "BerryESP_" .. attrValue .. "_" .. tostring(bushPos)
+                    local part = Workspace:FindFirstChild(partName)
+
+                    if not part then
+                        part = Instance.new("Part", Workspace)
+                        part.Name = partName
+                        part.Transparency = 1
+                        part.Size = Vector3.new(1, 1, 1)
+                        part.Anchored = true
+                        part.CanCollide = false
+                        part.CFrame = CFrame.new(bushPos)
+
+                        local billboard = Instance.new("BillboardGui", part)
+                        billboard.Name = "NameESP"
+                        billboard.Size = UDim2.new(0, 200, 0, 30)
+                        billboard.Adornee = part
+                        billboard.ExtentsOffset = Vector3.new(0, 1, 0)
+                        billboard.AlwaysOnTop = true
+
+                        local textLabel = Instance.new("TextLabel", billboard)
+                        textLabel.Font = Enum.Font.Code
+                        textLabel.TextSize = 14
+                        textLabel.TextWrapped = true
+                        textLabel.Size = UDim2.new(1, 0, 1, 0)
+                        textLabel.TextYAlignment = Enum.TextYAlignment.Top
+                        textLabel.BackgroundTransparency = 1
+                        textLabel.TextStrokeTransparency = 0.5
+                        textLabel.TextColor3 = Color3.fromRGB(80, 245, 245)
+                    end
+
+                    if part and part.NameESP then
+                        local distance = myHead and round((myHead.Position - bushPos).Magnitude / 3) or 0
+                        part.NameESP.TextLabel.Text = "[" .. attrValue .. "] " .. distance .. "M"
+                    end
+                end
+            end
+        end)
+    end
+end
+
+StatsTab:AddToggle({
+    Name = "ESP Player",
+    Default = false,
+    Callback = function(Value) PlayerESPEnabled = Value end
+})
+
+StatsTab:AddToggle({
+    Name = "ESP Island",
+    Default = false,
+    Callback = function(Value) IslandESPEnabled = Value end
+})
+
+StatsTab:AddToggle({
+    Name = "ESP Fruit",
+    Default = false,
+    Callback = function(Value) FruitESPEnabled = Value end
+})
+
+StatsTab:AddToggle({
+    Name = "ESP Flower",
+    Default = false,
+    Callback = function(Value) FlowerESPEnabled = Value end
+})
+
+StatsTab:AddToggle({
+    Name = "ESP Chest",
+    Default = false,
+    Callback = function(Value) ChestESPEnabled = Value end
+})
+
+StatsTab:AddToggle({
+    Name = "ESP Gear (Mirage)",
+    Default = false,
+    Callback = function(Value) GearESPEnabled = Value end
+})
+
+StatsTab:AddToggle({
+    Name = "ESP Advanced Dealer",
+    Default = false,
+    Callback = function(Value) AdvDealerESPEnabled = Value end
+})
+
+StatsTab:AddToggle({
+    Name = "ESP Haki Color",
+    Default = false,
+    Callback = function(Value) HakiColorESPEnabled = Value end
+})
+
+StatsTab:AddToggle({
+    Name = "ESP Berry",
+    Default = false,
+    Callback = function(Value) BerryESPEnabled = Value end
+})
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if PlayerESPEnabled then pcall(UpdatePlayerESP)
+        else
+            pcall(function()
+                for _, player in pairs(Players:GetChildren()) do
+                    if player.Character and player.Character:FindFirstChild("Head") then
+                        local esp = player.Character.Head:FindFirstChild("NameESP" .. NumberESP)
+                        if esp then esp:Destroy() end
+                    end
+                end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if IslandESPEnabled then pcall(UpdateIslandESP)
+        else
+            pcall(function()
+                local locs = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("Locations")
+                if locs then
+                    for _, loc in pairs(locs:GetChildren()) do
+                        if loc:FindFirstChild("NameESP") then loc.NameESP:Destroy() end
+                    end
+                end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if FruitESPEnabled then pcall(UpdateFruitESP)
+        else
+            pcall(function()
+                for _, obj in pairs(Workspace:GetChildren()) do
+                    if obj:FindFirstChild("Handle") then
+                        local esp = obj.Handle:FindFirstChild("NameESP" .. NumberESP)
+                        if esp then esp:Destroy() end
+                    end
+                end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if FlowerESPEnabled then pcall(UpdateFlowerESP)
+        else
+            pcall(function()
+                for _, obj in pairs(Workspace:GetChildren()) do
+                    if (obj.Name == "Flower1" or obj.Name == "Flower2") and obj:FindFirstChild("NameESP" .. NumberESP) then
+                        obj["NameESP" .. NumberESP]:Destroy()
+                    end
+                end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do pcall(UpdateChestESP) end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if GearESPEnabled then pcall(UpdateGearESP)
+        else
+            pcall(function()
+                local MysticIsland = Workspace.Map:FindFirstChild("MysticIsland")
+                if MysticIsland then
+                    for _, part in pairs(MysticIsland:GetDescendants()) do
+                        if part:FindFirstChild("NameESP") then part.NameESP:Destroy() end
+                    end
+                end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if AdvDealerESPEnabled then pcall(UpdateAdvDealerESP)
+        else
+            pcall(function()
+                if Workspace:FindFirstChild("AdvESP") then Workspace.AdvESP:Destroy() end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if HakiColorESPEnabled then pcall(UpdateHakiColorESP)
+        else
+            pcall(function()
+                if Workspace:FindFirstChild("HakiESP") then Workspace.HakiESP:Destroy() end
+            end)
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if BerryESPEnabled then pcall(UpdateBerryESP)
+        else
+            pcall(function()
+                for _, obj in pairs(Workspace:GetChildren()) do
+                    if obj:IsA("Part") and obj.Name:match("BerryESP_.*") then obj:Destroy() end
+                end
+            end)
+        end
+    end
+end)
+
+--========================================================--
 --  External control (handy for testing / keybinds)
 --========================================================--
 _G.RedzHub = {
@@ -3627,3 +4766,2977 @@ end)
 --  so a UI callback can never read a nil setting.
 --========================================================--
 print("Redz Hub loaded successfully! Farm tab ready.")
+
+local function LoadExtras()
+--========================================================--
+--  EXTRA TABS
+--  Ported from the reference Blox Fruits menu, adapted to
+--  Redz Hub. Everything below is additive: no existing
+--  function, tab or flag is replaced.
+--
+--  Rules used while porting:
+--   * movement uses Redz Hub's own smooth TravelTo tween
+--     (never the reference script's raw teleports);
+--   * features that already exist in Farm / Settings / Shop /
+--     Fruit / Raids & Dungeons / ESP & Stats are NOT added
+--     again;
+--   * every loop is wrapped in pcall and guarded by a
+--     generation counter, so re-running the script stops
+--     the old loops instead of stacking them.
+--========================================================--
+_G.__ExtrasGen = (_G.__ExtrasGen or 0) + 1
+local XGen = _G.__ExtrasGen
+
+-- Reset the flags owned by this module so a previous run can
+-- never leave a feature half-on after the UI was destroyed.
+for _, flag in ipairs({
+    "XAutoM1", "XAutoFruitM1", "XAutoClick", "XAutoHaki", "XAutoV3",
+    "XAutoV4", "XWalkWater", "XDisableNotify", "XNoClip", "XAutoHopAdmin",
+    "XAutoHopServer", "XObsFarm", "XObsV2", "XCitizen", "XAutoElite",
+    "XStopChalice", "XAutoTushita", "XAutoYama", "XAutoYamaCDK",
+    "XAutoTushitaCDK", "XAutoTrident", "XAutoSaw", "XMarineCoat",
+    "XWardenSword", "XCyborgSword", "XMidnightBlade", "XRengoku",
+    "XRengokuKey", "XPoleV2", "XBisentoV2", "XSkullGuitar", "XRainbowHaki",
+    "XAutoSwan", "XCavendish", "XBigmom", "XTrainingDummy", "XSeaFarm",
+    "XSeaBeast", "XPGB", "XShark", "XPiranha", "XTerrorShark", "XFishCrew",
+    "XHauntedCrew", "XFishBoat", "XAutoPressW", "XNoClipShip", "XBoatSpeed",
+    "XFrozenTP", "XLeviathan", "XKitsuneFind", "XKitsuneShrine",
+    "XKitsuneEmber", "XKitsuneTrade", "XAutoBuyBait", "XAutoFishing",
+    "XFishQuest", "XFishComplete", "XFishSell", "XFishSkill",
+    "XFindMirage", "XMirageTween", "XHighestMirage", "XMirageESP",
+    "XMirageChest", "XMirageSee", "XMirageGear", "XAdvDealer",
+    "XPullLever", "XTrainV4", "XRaceDoors", "XTrials", "XTrialKill",
+    "XLookMoon", "XMoonV3", "XPreFind", "XPreStart", "XPreLava",
+    "XPreGolem", "XDinoBones", "XDragonEggs", "XAutoMagnet", "XDragoV1",
+    "XDragoV2", "XDragoV3", "XDragoV4", "XDojoTrain", "XDragonHunter",
+    "XAutoTravel", "XTPNpc", "XTPPlayer", "XSpectate", "XAimCam",
+    "XAimbotSkills", "XWalkSpeed", "XJumpPower", "XInfMink", "XInfEnergy",
+    "XInfSoru", "XInfObservation", "XIgnoreTeams", "XAcceptAllies", "XFly",
+    "XDodgeNoCool", "XInfGeppo", "XAutoPvP", "XAutoSaved",
+}) do
+    _G[flag] = false
+end
+
+local XRun = {}
+local XKeyMap = {
+    Z = Enum.KeyCode.Z, X = Enum.KeyCode.X, C = Enum.KeyCode.C,
+    V = Enum.KeyCode.V, F = Enum.KeyCode.F, Y = Enum.KeyCode.Y,
+    W = Enum.KeyCode.W, E = Enum.KeyCode.E, Q = Enum.KeyCode.Q,
+    T = Enum.KeyCode.T, Space = Enum.KeyCode.Space,
+}
+local XVIM = game:GetService("VirtualInputManager")
+local XTeleportService = game:GetService("TeleportService")
+local XHttpService = game:GetService("HttpService")
+local XCollectionService = game:GetService("CollectionService")
+local XCommE = Remotes:FindFirstChild("CommE")
+
+local function XStart(key, interval, fn)
+    if XRun[key] then return end
+    -- Each loop owns a unique token. Toggling a feature off and back on
+    -- therefore never leaves the old coroutine running next to the new
+    -- one (which would double every attack / tween).
+    local token = {}
+    XRun[key] = token
+    task.spawn(function()
+        while XRun[key] == token and _G.__ExtrasGen == XGen do
+            local ok, err = pcall(fn)
+            if not ok then
+                print("[Extras] " .. tostring(key) .. ": " .. tostring(err))
+            end
+            task.wait(interval or 0.3)
+        end
+        if XRun[key] == token then
+            XRun[key] = nil
+        end
+    end)
+end
+
+local function XStop(key)
+    XRun[key] = nil
+end
+
+local function XAlive()
+    return IsAlive()
+end
+
+local function XHRP()
+    return GetHumanoidRootPart()
+end
+
+local function XTravel(pos)
+    if not pos then return false end
+    return TravelTo(pos, nil, true)
+end
+
+local function XNotify(title, msg)
+    Notify(title, msg)
+end
+
+local function XPress(key)
+    local code = XKeyMap[key] or key
+    pcall(function()
+        XVIM:SendKeyEvent(true, code, false, game)
+        XVIM:SendKeyEvent(false, code, false, game)
+    end)
+end
+
+local function XUseSkill(weapon, key)
+    if not XAlive() then return end
+    EquipWeapon(weapon)
+    task.wait(0.06)
+    XPress(key)
+end
+
+local function XToggle(tab, name, flag, fn, interval, desc, onStop)
+    tab:AddToggle({
+        Name = name,
+        Description = desc,
+        Default = false,
+        Callback = function(Value)
+            _G[flag] = Value
+            if Value then
+                if fn then XStart(flag, interval or 0.3, fn) end
+            else
+                XStop(flag)
+                if onStop then pcall(onStop) end
+            end
+        end
+    })
+end
+
+local function XButton(tab, name, fn, desc)
+    tab:AddButton({ Name = name, Description = desc, Callback = fn })
+end
+
+local function XFindAny(names)
+    for _, name in ipairs(names) do
+        local enemy = FindEnemyByName(name)
+        if enemy then return enemy end
+    end
+    return nil
+end
+
+local function XBossLoop(names, pos, entrance)
+    return function()
+        if not XAlive() then return end
+        local target = XFindAny(names)
+        if target then
+            KillMobLoop(target)
+            return
+        end
+        local hrp = XHRP()
+        if not hrp then return end
+        if entrance and (pos - hrp.Position).Magnitude > 2500 then
+            pcall(function() CommF:InvokeServer("requestEntrance", entrance) end)
+            task.wait(0.9)
+        end
+        XTravel(pos + Vector3.new(0, 20, 0))
+    end
+end
+
+local function XNearestTagged(tag, maxDist)
+    local best, bestDist = nil, maxDist or math.huge
+    local hrp = XHRP()
+    if not hrp then return nil end
+    for _, obj in ipairs(XCollectionService:GetTagged(tag)) do
+        local ok, pivot = pcall(function() return obj:GetPivot() end)
+        if ok and pivot then
+            local dist = (pivot.Position - hrp.Position).Magnitude
+            if dist < bestDist then
+                best, bestDist = obj, dist
+            end
+        end
+    end
+    return best, bestDist
+end
+
+local function XHopServer(least)
+    local picked = false
+    pcall(function()
+        local url = string.format(
+            "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100",
+            game.PlaceId
+        )
+        local data = XHttpService:JSONDecode(game:HttpGet(url))
+        local pick, pickCount = nil, math.huge
+        for _, server in ipairs(data.data or {}) do
+            if server.id ~= game.JobId and tonumber(server.playing) < tonumber(server.maxPlayers) then
+                if least then
+                    if tonumber(server.playing) < pickCount then
+                        pick, pickCount = server, tonumber(server.playing)
+                    end
+                else
+                    pick = server
+                    break
+                end
+            end
+        end
+        if pick then
+            picked = true
+            XTeleportService:TeleportToPlaceInstance(game.PlaceId, pick.id, LocalPlayer)
+        end
+    end)
+    if not picked then
+        pcall(function() XTeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+    end
+end
+
+-- Auto M1: spams the equipped weapon's normal attack on the
+-- nearest target in aura range. Uses the same RegisterHit /
+-- tool remote path as the farm, so it works with melee, sword,
+-- gun and fruit M1.
+local function XM1Tick()
+    if not XAlive() then return end
+    if _G.AutoFarmLevel or _G.AutoFarmNearest or _G.__BossFarmActive then return end
+    local targets = GetNearbyTargets()
+    if #targets > 0 then
+        AttackTarget(targets[1].model)
+    end
+end
+
+local function XFruitM1Tick()
+    if not XAlive() then return end
+    if _G.AutoFarmLevel or _G.AutoFarmNearest or _G.__BossFarmActive then return end
+    local targets = GetNearbyTargets()
+    if #targets > 0 then
+        EquipWeapon("Blox Fruit")
+        AttackTarget(targets[1].model)
+    end
+end
+
+local function XHasBuso()
+    local char = GetCharacter()
+    return char and char:FindFirstChild("HasBuso") ~= nil
+end
+
+local function XEliteProgress()
+    local ok, res = pcall(function() return CommF:InvokeServer("EliteHunter", "Progress") end)
+    if ok then return tonumber(res) or 0 end
+    return 0
+end
+
+--========================================================--
+--  Status & Server
+--========================================================--
+local StatusTab = Window:MakeTab({"Status & Server", "info-circle"})
+
+local TimeStatus = StatusTab:AddParagraph({ Title = "Time Zone", Desc = "..." })
+local MirageStatus = StatusTab:AddParagraph({ Title = "Mirage Island", Desc = "Checking..." })
+local PrehistoricStatus = StatusTab:AddParagraph({ Title = "Prehistoric Island", Desc = "Checking..." })
+local FrozenStatus = StatusTab:AddParagraph({ Title = "Frozen Dimension", Desc = "Checking..." })
+local MoonStatus = StatusTab:AddParagraph({ Title = "Full Moon", Desc = "Checking..." })
+local EliteStatus = StatusTab:AddParagraph({ Title = "Elite Hunter", Desc = "..." })
+local BoneStatus = StatusTab:AddParagraph({ Title = "Bone", Desc = "Use the Farm tab to collect bones." })
+
+task.spawn(function()
+    while _G.__ExtrasGen == XGen do
+        pcall(function()
+            local date = os.date("*t")
+            TimeStatus:SetDesc(string.format(
+                "%02d/%02d/%04d  %02d:%02d:%02d",
+                date.day, date.month, date.year, date.hour, date.min, date.sec
+            ))
+
+            local map = Workspace:FindFirstChild("Map")
+            local locs = Workspace:FindFirstChild("_WorldOrigin")
+            locs = locs and locs:FindFirstChild("Locations")
+
+            if (map and map:FindFirstChild("MysticIsland"))
+                or (locs and locs:FindFirstChild("Mirage Island")) then
+                MirageStatus:SetDesc("Active")
+            else
+                MirageStatus:SetDesc("Not found")
+            end
+
+            if (map and map:FindFirstChild("PrehistoricIsland"))
+                or (locs and locs:FindFirstChild("Prehistoric Island")) then
+                PrehistoricStatus:SetDesc("Active")
+            else
+                PrehistoricStatus:SetDesc("Not found")
+            end
+
+            local gate = map and map:FindFirstChild("LeviathanGate")
+            local seaBeasts = Workspace:FindFirstChild("SeaBeasts")
+            if gate or (seaBeasts and seaBeasts:FindFirstChild("Leviathan")) then
+                FrozenStatus:SetDesc("Gate / Leviathan present")
+            else
+                FrozenStatus:SetDesc("Not active")
+            end
+        end)
+
+        pcall(function()
+            local moonId
+            local lighting = game:GetService("Lighting")
+            local sky = lighting:FindFirstChild("FantasySky") or lighting:FindFirstChild("Sky")
+            if sky then moonId = sky.MoonTextureId end
+            local phases = {
+                ["http://www.roblox.com/asset/?id=9709135895"] = "Moon 0/8",
+                ["http://www.roblox.com/asset/?id=9709139597"] = "Moon 1/8",
+                ["http://www.roblox.com/asset/?id=9709143733"] = "Moon 2/8",
+                ["http://www.roblox.com/asset/?id=9709149052"] = "Moon 3/8 [Next Night]",
+                ["http://www.roblox.com/asset/?id=9709149431"] = "Moon 4/8 [Full Moon]",
+                ["http://www.roblox.com/asset/?id=9709149680"] = "Moon 5/8 [Last Night]",
+                ["http://www.roblox.com/asset/?id=9709150086"] = "Moon 6/8",
+                ["http://www.roblox.com/asset/?id=9709150401"] = "Moon 7/8",
+            }
+            MoonStatus:SetDesc(phases[moonId] or "Moon 0/8")
+        end)
+
+        pcall(function()
+            local progress = XEliteProgress()
+            EliteStatus:SetDesc("Progress: " .. tostring(progress) .. " / 30")
+        end)
+
+        task.wait(2)
+    end
+end)
+
+StatusTab:AddSection("Server")
+
+local JobIdBox
+JobIdBox = StatusTab:AddTextBox({
+    Title = "Input Job Id",
+    PlaceholderText = "Paste a JobId here",
+    Default = "",
+    Callback = function(Value)
+        _G.XJobId = Value
+    end
+})
+
+XButton(StatusTab, "Join Server", function()
+    local jobId = _G.XJobId
+    if jobId and #tostring(jobId) > 5 then
+        pcall(function()
+            XTeleportService:TeleportToPlaceInstance(game.PlaceId, tostring(jobId), LocalPlayer)
+        end)
+    else
+        XNotify("Server", "Enter a JobId first.")
+    end
+end)
+
+XButton(StatusTab, "Copy JobId", function()
+    local ok = pcall(function() setclipboard(game.JobId) end)
+    XNotify("Server", ok and ("Copied: " .. game.JobId) or game.JobId)
+end)
+
+XButton(StatusTab, "Rejoin Server", function()
+    pcall(function()
+        XTeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+    end)
+end)
+
+XButton(StatusTab, "Hop Server", function()
+    XHopServer(false)
+end)
+
+XButton(StatusTab, "Hop Server Less People", function()
+    XHopServer(true)
+end)
+
+--========================================================--
+--  Combat & Misc
+--========================================================--
+local CombatTab = Window:MakeTab({"Combat & Misc", "crosshairs"})
+
+CombatTab:AddSection("Auto M1")
+
+CombatTab:AddDropdown({
+    Name = "M1 Weapon",
+    Description = "Weapon used by Auto M1",
+    Options = {"Melee", "Sword", "Gun", "Blox Fruit"},
+    Default = "Melee",
+    Callback = function(Value)
+        _G.XM1Weapon = Value
+    end
+})
+
+XToggle(CombatTab, "Auto M1", "XAutoM1", function()
+    EquipWeapon(_G.XM1Weapon or "Melee")
+    XM1Tick()
+end, 0.12, "Spams the normal attack on nearby enemies")
+
+XToggle(CombatTab, "Fruit Fast Attack (M1)", "XAutoFruitM1", XFruitM1Tick, 0.1,
+    "Equips your Blox Fruit and spams its M1")
+
+XToggle(CombatTab, "Auto Click", "XAutoClick", XM1Tick, 0.08,
+    "Faster M1 clicks (same hit path as Auto M1)")
+
+CombatTab:AddSlider({
+    Name = "M1 Range",
+    Description = "Uses the Settings > Aura Range value",
+    Default = 25,
+    Min = 10,
+    Max = 120,
+    Callback = function(Value)
+        _G.AuraRange = Value
+    end
+})
+
+CombatTab:AddSection("Haki / Race")
+
+XToggle(CombatTab, "Auto Active Haki", "XAutoHaki", function()
+    if not XHasBuso() then
+        pcall(function() CommF:InvokeServer("Buso") end)
+    end
+end, 0.5)
+
+XToggle(CombatTab, "Auto Active V3", "XAutoV3", function()
+    if XCommE then
+        pcall(function() XCommE:FireServer("ActivateAbility") end)
+    end
+end, 30)
+
+XToggle(CombatTab, "Auto Active V4", "XAutoV4", function()
+    local char = GetCharacter()
+    local energy = char and char:FindFirstChild("RaceEnergy")
+    if energy and energy.Value == 1 then
+        XPress("Y")
+    end
+end, 0.5)
+
+CombatTab:AddSection("Misc")
+
+XToggle(CombatTab, "Walk on Water", "XWalkWater", function()
+    pcall(function()
+        local map = Workspace:FindFirstChild("Map")
+        local plane = map and map:FindFirstChild("WaterBase-Plane")
+        if plane then
+            plane.Size = _G.XWalkWater and Vector3.new(1000, 112, 1000) or Vector3.new(1000, 80, 1000)
+        end
+    end)
+end, 1)
+
+XToggle(CombatTab, "Disable Notify", "XDisableNotify", function()
+    pcall(function()
+        local assets = ReplicatedStorage:FindFirstChild("Assets")
+        local gui = assets and assets:FindFirstChild("GUI")
+        local damage = gui and gui:FindFirstChild("DamageCounter")
+        if damage then damage.Enabled = not _G.XDisableNotify end
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local notifications = pg and pg:FindFirstChild("Notifications")
+        if notifications then notifications.Enabled = not _G.XDisableNotify end
+    end)
+end, 0.5)
+
+CombatTab:AddToggle({
+    Name = "No Clip",
+    Description = "Phases through everything while enabled",
+    Default = false,
+    Callback = function(Value)
+        _G.XNoClip = Value
+        local char = GetCharacter()
+        if not char then return end
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = not Value
+            end
+        end
+    end
+})
+
+CombatTab:AddSection("Auto Hop")
+
+XToggle(CombatTab, "Auto Hop khi Admin Join", "XAutoHopAdmin", function()
+    local admins = {
+        "red_game43", "rip_indra", "Axiore", "Polkster", "wenlocktoad",
+        "Daigrock", "toilamvidamme", "oofficialnoobie", "Uzoth", "Azarth",
+        "arlthmetic", "Death_King", "Lunoven", "TheGreateAced", "rip_fud",
+        "drip_mama", "layandikit12", "Hingoi",
+    }
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and table.find(admins, player.Name) then
+            XHopServer(false)
+            return
+        end
+    end
+end, 2)
+
+XToggle(CombatTab, "Auto Hop Server", "XAutoHopServer", function()
+    local delay = tonumber(_G.XHopDelay) or (30 * 60)
+    _G.XHopTimer = _G.XHopTimer or os.clock()
+    if os.clock() - _G.XHopTimer >= delay then
+        _G.XHopTimer = os.clock()
+        XHopServer(false)
+    end
+end, 1, "Hops to a new server after the delay elapses", function()
+    _G.XHopTimer = nil
+end)
+
+CombatTab:AddSlider({
+    Name = "Hop Delay (Minutes)",
+    Default = 30,
+    Min = 5,
+    Max = 120,
+    Callback = function(Value)
+        _G.XHopDelay = Value * 60
+    end
+})
+
+CombatTab:AddSection("Tween")
+
+XButton(CombatTab, "Stop Tween", function()
+    StopTween()
+end, "Releases the character from the smooth tween")
+
+--========================================================--
+--  Shared extras helpers
+--========================================================--
+local XModules = ReplicatedStorage:FindFirstChild("Modules")
+local XNet = XModules and XModules:FindFirstChild("Net")
+
+local function XNetRemote(name)
+    return XNet and XNet:FindFirstChild(name)
+end
+
+local function XJobsRemote()
+    return XNetRemote("RF/JobsRemoteFunction")
+end
+
+local function XCraftRemote()
+    return XNetRemote("RF/Craft")
+end
+
+local function XToolAbilitiesRemote()
+    return XNetRemote("RF/JobToolAbilities")
+end
+
+local function XFishingRequest()
+    local fish = ReplicatedStorage:FindFirstChild("FishReplicated")
+    return fish and fish:FindFirstChild("FishingRequest")
+end
+
+local function XMyLevel()
+    local data = LocalPlayer:FindFirstChild("Data")
+    local level = data and data:FindFirstChild("Level")
+    return level and level.Value or 0
+end
+
+local function XQuestGui()
+    -- Reuse the target's own quest-window resolver so both the new
+    -- HUDRoot tracker and the old Main.Quest layout work.
+    return GetQuestWindow()
+end
+
+local function XQuestVisible()
+    local quest = GetQuestWindow()
+    return quest ~= nil and quest.Visible == true
+end
+
+local function XQuestTitle()
+    local q = GetQuestInfo()
+    return q and q.text or ""
+end
+
+local function XEquipByName(name)
+    local char = GetCharacter()
+    if not char then return nil end
+    local tool = char:FindFirstChild(name)
+    if not tool then
+        local bag = LocalPlayer:FindFirstChild("Backpack")
+        tool = bag and bag:FindFirstChild(name)
+    end
+    if tool then
+        pcall(function() tool.Parent = char end)
+    end
+    return tool
+end
+
+local function XWaterTop()
+    local map = Workspace:FindFirstChild("Map")
+    local plane = map and map:FindFirstChild("WaterBase-Plane")
+    if plane then
+        return plane.Position.Y + plane.Size.Y * 0.5
+    end
+    return nil
+end
+
+-- `_WorldOrigin.Locations` children are CFrameValues, not parts, so they
+-- expose `.CFrame` instead of `.Position`. This handles both shapes.
+local function XLocPos(loc)
+    if not loc then return nil end
+    local ok, cf = pcall(function() return loc.CFrame end)
+    if ok and cf then
+        return cf.Position
+    end
+    return loc.Position
+end
+
+local function XMyBoat()
+    local boats = Workspace:FindFirstChild("Boats")
+    if not boats then return nil end
+    for _, boat in ipairs(boats:GetChildren()) do
+        local owner = boat:FindFirstChild("Owner")
+        if owner and tostring(owner.Value) == LocalPlayer.Name then
+            return boat
+        end
+    end
+    return nil
+end
+
+local function XBoatSeat(boat)
+    if not boat then return nil end
+    return boat:FindFirstChild("VehicleSeat") or boat:FindFirstChildWhichIsA("VehicleSeat", true)
+end
+
+local function XBoatDealerPos()
+    return Vector3.new(-16927.451, 9.086, 433.864)
+end
+
+-- Generic boss farmer: kill it if alive, otherwise tween to its spawn
+-- with the Redz travel system. `entrance` is optional.
+local function XBossToggle(tab, name, flag, bossNames, pos, entrance, desc)
+    XToggle(tab, name, flag, function()
+        if not XAlive() then return end
+        local target = XFindAny(bossNames)
+        if target then
+            KillMobLoop(target)
+            return
+        end
+        local hrp = XHRP()
+        if not hrp then return end
+        if entrance and (pos - hrp.Position).Magnitude > 2500 then
+            pcall(function() CommF:InvokeServer("requestEntrance", entrance) end)
+            task.wait(0.9)
+        end
+        XTravel(pos + Vector3.new(0, 20, 0))
+    end, 0.4, desc)
+end
+
+local function XEliteTick()
+    local names = {"Diablo", "Urban", "Deandre"}
+    if XQuestVisible() then
+        local title = XQuestTitle()
+        local relevant = false
+        for _, n in ipairs(names) do
+            if string.find(title, n) then
+                relevant = true
+                break
+            end
+        end
+        if relevant then
+            local mob = XFindAny(names)
+            if mob then KillMobLoop(mob) end
+        end
+    else
+        pcall(function() CommF:InvokeServer("EliteHunter") end)
+    end
+end
+
+local function XCursedSkeletonTick()
+    local boss = FindEnemyByName("Cursed Skeleton Boss")
+    if boss then
+        if GetBP("Yama") then
+            XEquipByName("Yama")
+        elseif GetBP("Tushita") then
+            XEquipByName("Tushita")
+        end
+        KillMobLoop(boss)
+    else
+        XTravel(Vector3.new(-12318.193, 601.952, -6538.662))
+    end
+end
+
+--========================================================--
+--  Quests & Items
+--========================================================--
+local QuestsTab = Window:MakeTab({"Quests & Items", "scroll"})
+
+QuestsTab:AddSection("Quest Progress")
+
+local EliteProgressStatus = QuestsTab:AddParagraph({Title = "Elite Hunter", Desc = "..."})
+local CDKProgressStatus = QuestsTab:AddParagraph({Title = "CDK Progress", Desc = "..."})
+local SoulGuitarStatus = QuestsTab:AddParagraph({Title = "Skull Guitar", Desc = "Disabled"})
+
+task.spawn(function()
+    while _G.__ExtrasGen == XGen do
+        pcall(function()
+            local progress = CommF:InvokeServer("EliteHunter", "Progress")
+            EliteProgressStatus:SetDesc("Progress: " .. tostring(progress) .. " / 30")
+        end)
+        pcall(function()
+            local p = CommF:InvokeServer("CDKQuest", "Progress")
+            if type(p) == "table" then
+                CDKProgressStatus:SetDesc("Good: " .. tostring(p.Good or 0) .. " | Evil: " .. tostring(p.Evil or 0))
+            else
+                CDKProgressStatus:SetDesc("Not started")
+            end
+        end)
+        pcall(function()
+            if _G.XSoulGuitar then
+                local q = CommF:InvokeServer("GuitarPuzzleProgress", "Check")
+                if type(q) == "table" then
+                    local s = "Final Step / Complete"
+                    if q.Swamp == false then s = "Quest 1: Swamp"
+                    elseif q.Gravestones == false then s = "Quest 2: Gravestones"
+                    elseif q.Ghost == false then s = "Quest 3: Ghost"
+                    elseif q.Trophies == false then s = "Quest 4: Trophies"
+                    elseif q.Pipes == false then s = "Quest 5: Pipes" end
+                    SoulGuitarStatus:SetDesc(s)
+                else
+                    SoulGuitarStatus:SetDesc("Quest not active")
+                end
+            else
+                SoulGuitarStatus:SetDesc("Disabled")
+            end
+        end)
+        task.wait(2)
+    end
+end)
+
+QuestsTab:AddSection("Sea Progression")
+
+XToggle(QuestsTab, "Auto Quest Sea 2", "XSea2", function()
+    if GetWorld() >= 2 or XMyLevel() < 700 then return end
+
+    local map = Workspace:FindFirstChild("Map")
+    local ice = map and map:FindFirstChild("Ice")
+    local door = ice and ice:FindFirstChild("Door")
+    local doorOpen = door and door.CanCollide == false
+    local step = _G.XSea2Step or 0
+    local doorPos = Vector3.new(1347.7124, 37.3752, -1325.6488)
+
+    if step == 0 then
+        if doorOpen then
+            _G.XSea2Step = 1
+            return
+        end
+        pcall(function() CommF:InvokeServer("DressrosaQuestProgress", "Detective") end)
+        XEquipByName("Key")
+        XTravel(doorPos)
+        task.wait(0.4)
+        if door then
+            FireProximityPrompt(door:FindFirstChild("ProximityPrompt"))
+            FireClickDetector(door:FindFirstChild("ClickDetector"))
+        end
+    elseif step == 1 then
+        if not doorOpen then
+            _G.XSea2Step = 0
+            return
+        end
+        local admiral = FindEnemyByName("Ice Admiral")
+        if admiral then
+            KillMobLoop(admiral)
+        else
+            XTravel(doorPos)
+        end
+        _G.XSea2Step = 2
+    elseif step == 2 then
+        pcall(function() CommF:InvokeServer("DressrosaQuestProgress", "Detective") end)
+        XEquipByName("Key")
+        XTravel(doorPos)
+        _G.XSea2Step = 3
+    elseif step == 3 then
+        pcall(function() CommF:InvokeServer("TravelDressrosa") end)
+        _G.XSea2Step = 0
+    end
+end, 1.2, "Completes the Dressrosa (Sea 2) unlock quest")
+
+XToggle(QuestsTab, "Auto Quest Sea 3", "XSea3", function()
+    if GetWorld() >= 3 or XMyLevel() < 1500 then return end
+
+    local progress = 0
+    pcall(function() progress = CommF:InvokeServer("BartiloQuestProgress", "Bartilo") end)
+
+    if progress == 0 then
+        if not XQuestVisible() then
+            XTravel(Vector3.new(-456.2895, 73.0201, 299.8960))
+            local hrp = XHRP()
+            if hrp and (hrp.Position - Vector3.new(-456.2895, 73.0201, 299.8960)).Magnitude < 12 then
+                pcall(function() CommF:InvokeServer("StartQuest", "BartiloQuest", 1) end)
+            end
+        else
+            local mob = FindEnemyByName("Swan Pirate")
+            if mob then
+                KillMobLoop(mob)
+            else
+                XTravel(Vector3.new(1057.9276, 137.6143, 1242.0807))
+            end
+        end
+    elseif progress == 1 then
+        local mob = FindEnemyByName("Jeremy")
+        if mob then
+            KillMobLoop(mob)
+        else
+            XTravel(Vector3.new(2099.8816, 448.9310, 648.9974))
+        end
+    elseif progress == 2 then
+        -- Bartilo parkour: touch every checkpoint in order.
+        local start = Vector3.new(-1836, 11, 1714)
+        XTravel(start)
+        local hrp = XHRP()
+        if hrp and (hrp.Position - start).Magnitude <= 15 then
+            local points = {
+                Vector3.new(-1850.4933, 13.1790, 1750.8969),
+                Vector3.new(-1858.8730, 19.3777, 1712.0181),
+                Vector3.new(-1803.9432, 16.5789, 1750.8969),
+                Vector3.new(-1858.5584, 16.8604, 1724.7954),
+                Vector3.new(-1869.5422, 15.9879, 1681.0066),
+                Vector3.new(-1800.0979, 16.4978, 1684.5237),
+                Vector3.new(-1819.2634, 14.7952, 1717.9063),
+                Vector3.new(-1813.5184, 14.8605, 1724.7954),
+            }
+            for _, p in ipairs(points) do
+                if not _G.XSea3 then return end
+                XTravel(p)
+                task.wait(0.1)
+            end
+        end
+    else
+        local unlockables
+        pcall(function() unlockables = CommF:InvokeServer("GetUnlockables") end)
+        if type(unlockables) == "table" and unlockables.FlamingoAccess == nil then
+            pcall(function()
+                CommF:InvokeServer("F_", "TalkTrevor", "1")
+                task.wait(0.1)
+                CommF:InvokeServer("F_", "TalkTrevor", "2")
+                task.wait(0.1)
+                CommF:InvokeServer("F_", "TalkTrevor", "3")
+            end)
+        else
+            pcall(function() CommF:InvokeServer("F_", "TravelZou") end)
+        end
+    end
+end, 1.5, "Completes the Bartilo (Sea 3) unlock quest")
+
+QuestsTab:AddSection("Observation / Citizen")
+
+XToggle(QuestsTab, "Auto Farm Observation", "XObsFarm", function()
+    if XCommE then
+        pcall(function() XCommE:FireServer("Ken", true) end)
+    end
+
+    local name, pos
+    local world = GetWorld()
+    if world == 1 then
+        name, pos = "Galley Captain", Vector3.new(5533.2979, 88.1079, 4852.3916)
+    elseif world == 2 then
+        name, pos = "Lava Pirate", Vector3.new(-5478.3921, 15.9776, -5246.9126)
+    else
+        name, pos = "Venomous Assailant", Vector3.new(4530.3540, 656.7570, -131.6095)
+    end
+
+    local mob = FindEnemyByName(name)
+    if mob then
+        local hrp = mob:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local dodges = LocalPlayer:GetAttribute("KenDodgesLeft")
+            local offset = (dodges and dodges > 0) and Vector3.new(3, 0, 0) or Vector3.new(0, 50, 0)
+            XTravel(hrp.Position + offset)
+        end
+    else
+        XTravel(pos)
+    end
+end, 0.4, "Farms the Ken/observation mobs for your sea")
+
+local function XCitizenTick()
+    if GetWorld() < 3 then return end
+
+    local progress
+    pcall(function() progress = CommF:InvokeServer("CitizenQuestProgress") end)
+    local title = XQuestTitle()
+
+    if type(progress) == "table" and progress.KilledBandits == false then
+        if XQuestVisible() and string.find(title, "Forest Pirate") then
+            local mob = FindEnemyByName("Forest Pirate")
+            if mob then
+                KillMobLoop(mob)
+            else
+                XTravel(Vector3.new(-13206.4521, 425.8920, -7964.5537))
+            end
+        else
+            XTravel(Vector3.new(-12443.8672, 332.4040, -7675.4893))
+            local hrp = XHRP()
+            if hrp and (hrp.Position - Vector3.new(-12443.8672, 332.4040, -7675.4893)).Magnitude < 20 then
+                pcall(function() CommF:InvokeServer("StartQuest", "CitizenQuest", 1) end)
+            end
+        end
+    elseif type(progress) == "table" and progress.KilledBoss == false then
+        if XQuestVisible() and string.find(title, "Captain Elephant") then
+            local mob = FindEnemyByName("Captain Elephant")
+            if mob then
+                KillMobLoop(mob)
+            else
+                XTravel(Vector3.new(-13374.8896, 421.2775, -8225.2090))
+            end
+        else
+            XTravel(Vector3.new(-12443.8672, 332.4040, -7675.4893))
+            pcall(function() CommF:InvokeServer("CitizenQuestProgress", "Citizen") end)
+        end
+    elseif progress == 2 then
+        XTravel(Vector3.new(-12512.1387, 340.3928, -9872.8203))
+    else
+        -- Not started yet: ask the NPC for the quest.
+        XTravel(Vector3.new(-12443.8672, 332.4040, -7675.4893))
+        local hrp = XHRP()
+        if hrp and (hrp.Position - Vector3.new(-12443.8672, 332.4040, -7675.4893)).Magnitude < 20 then
+            pcall(function() CommF:InvokeServer("CitizenQuestProgress", "Citizen") end)
+            pcall(function() CommF:InvokeServer("StartQuest", "CitizenQuest", 1) end)
+        end
+    end
+end
+
+XToggle(QuestsTab, "Auto Observation V2", "XObsV2", function()
+    if XMyLevel() < 1800 then
+        XNotify("Observation V2", "Requires level 1800+.")
+        return
+    end
+    XCitizenTick()
+end, 0.7, "Sea 3 observation/Citizen chain (level 1800+)")
+
+XToggle(QuestsTab, "Auto Citizen Quest", "XCitizen", XCitizenTick, 1.2,
+    "Runs the Sea 3 Citizen quest chain")
+
+QuestsTab:AddSection("Cursed Swords")
+
+XToggle(QuestsTab, "Auto Elite Quest", "XAutoElite", XEliteTick, 1.5,
+    "Accepts and completes Elite Hunter quests")
+
+XToggle(QuestsTab, "Stop when got God's Chalice", "XStopChalice", function()
+    if GetBP("God's Chalice") or GetBP("Sweet Chalice") or GetBP("Fist of Darkness") then
+        _G.XAutoElite = false
+        _G.XStopChalice = false
+        XStop("XAutoElite")
+        XStop("XStopChalice")
+        XNotify("Elite Quest", "Chalice found - elite farm stopped.")
+    end
+end, 0.5)
+
+XToggle(QuestsTab, "Auto Tushita Sword", "XAutoTushita", function()
+    if GetWorld() < 3 then return end
+
+    local map = Workspace:FindFirstChild("Map")
+    local turtle = map and map:FindFirstChild("Turtle")
+    local gate = turtle and turtle:FindFirstChild("TushitaGate")
+
+    if gate then
+        if not GetBP("Holy Torch") then
+            XTravel(Vector3.new(5148.0361, 162.3525, 910.5482))
+            return
+        end
+        XEquipByName("Holy Torch")
+        local spots = {
+            Vector3.new(-10752, 417, -9366),
+            Vector3.new(-11672, 334, -9474),
+            Vector3.new(-12132, 521, -10655),
+            Vector3.new(-13336, 486, -6985),
+            Vector3.new(-13489, 332, -7925),
+        }
+        for _, p in ipairs(spots) do
+            if not _G.XAutoTushita then return end
+            XTravel(p)
+            task.wait(0.4)
+        end
+    else
+        local mob = FindEnemyByName("Longma")
+        if mob then
+            KillMobLoop(mob)
+        else
+            XTravel(Vector3.new(-10752, 417, -9366))
+        end
+    end
+end, 1.5, "Runs the Tushita torch route")
+
+XToggle(QuestsTab, "Auto Yama Sword", "XAutoYama", function()
+    if GetWorld() < 3 then return end
+
+    local progress = XEliteProgress()
+    if progress < 30 then
+        XEliteTick()
+        return
+    end
+
+    local map = Workspace:FindFirstChild("Map")
+    local waterfall = map and map:FindFirstChild("Waterfall")
+    local katana = waterfall and waterfall:FindFirstChild("SealedKatana")
+    local handle = katana and katana:FindFirstChild("Handle")
+    if handle then
+        XTravel(handle.Position)
+        local ghost = FindEnemyByName("Ghost")
+        if ghost then
+            KillMobLoop(ghost)
+            FireClickDetector(handle:FindFirstChild("ClickDetector"))
+        end
+    end
+end, 1.5, "Kills ghosts at the sealed katana once elite progress is 30")
+
+QuestsTab:AddToggle({
+    Name = "Auto Kill Cursed Skeleton Boss",
+    Description = "Farms the Cursed Skeleton boss for CDK",
+    Default = false,
+    Callback = function(Value)
+        _G.XCursedSkeleton = Value
+        if Value then
+            XStart("XCursedSkeleton", 1, XCursedSkeletonTick)
+        else
+            local stillOn = _G.XYamaCDK or _G.XTushitaCDK
+            if not stillOn then XStop("XCursedSkeleton") end
+        end
+    end
+})
+
+local function XCDKAlias(name, flag, desc)
+    QuestsTab:AddToggle({
+        Name = name,
+        Description = desc,
+        Default = false,
+        Callback = function(Value)
+            _G[flag] = Value
+            if Value then
+                XStart("XCursedSkeleton", 1, XCursedSkeletonTick)
+            else
+                local stillOn = _G.XCursedSkeleton or _G.XYamaCDK or _G.XTushitaCDK
+                if not stillOn then XStop("XCursedSkeleton") end
+            end
+        end
+    })
+end
+
+XCDKAlias("Auto Yama CDK", "XYamaCDK", "Keeps the CDK boss farm running for the Yama path")
+XCDKAlias("Auto Tushita CDK", "XTushitaCDK", "Keeps the CDK boss farm running for the Tushita path")
+
+QuestsTab:AddSection("Buso / Aura")
+
+XToggle(QuestsTab, "Teleport Barista Haki", "XBarista", function()
+    local npcs = ReplicatedStorage:FindFirstChild("NPCs")
+    if not npcs then return end
+    for _, npc in ipairs(npcs:GetChildren()) do
+        if npc.Name == "Barista Cousin" then
+            local hrp = npc:FindFirstChild("HumanoidRootPart")
+            if hrp then XTravel(hrp.Position) end
+        end
+    end
+end, 0.8, "Tweens to the Barista Cousin (Buso colours)")
+
+XButton(QuestsTab, "Buy Buso Colors", function()
+    pcall(function() CommF:InvokeServer("ColorsDealer", "2") end)
+end)
+
+XToggle(QuestsTab, "Teleport Legendary Sword Dealer", "XLegendDealer", function()
+    local npcs = ReplicatedStorage:FindFirstChild("NPCs")
+    if not npcs then return end
+    for _, npc in ipairs(npcs:GetChildren()) do
+        if npc.Name == "Legendary Sword Dealer" then
+            local hrp = npc:FindFirstChild("HumanoidRootPart")
+            if hrp then XTravel(hrp.Position) end
+        end
+    end
+end, 0.8)
+
+XButton(QuestsTab, "Buy Legendary Sword", function()
+    pcall(function()
+        CommF:InvokeServer("LegendarySwordDealer", "1")
+        CommF:InvokeServer("LegendarySwordDealer", "2")
+        CommF:InvokeServer("LegendarySwordDealer", "3")
+    end)
+end)
+
+XButton(QuestsTab, "Buy True Triple Katana", function()
+    pcall(function() CommF:InvokeServer("MysteriousMan", "2") end)
+end)
+
+QuestsTab:AddSection("Item Farming")
+
+XBossToggle(QuestsTab, "Auto Dragon Trident", "XAutoTrident", {"Tide Keeper"},
+    Vector3.new(-3795.6423, 105.8888, -11421.3076), nil, "Sea 2 Tide Keeper")
+XBossToggle(QuestsTab, "Auto Saw Sword", "XAutoSaw", {"The Saw"},
+    Vector3.new(-784.8972, 72.4274, 1603.5823), nil)
+XBossToggle(QuestsTab, "Auto Marine Coat", "XMarineCoat", {"Vice Admiral"},
+    Vector3.new(-5006.5454, 88.0321, 4353.1621), nil)
+XBossToggle(QuestsTab, "Auto Warden Sword", "XWardenSword", {"Warden"},
+    Vector3.new(5206.9258, 0.9978, 814.9767), nil)
+XBossToggle(QuestsTab, "Auto Cyborg Sword", "XCyborgSword", {"Cyborg"},
+    Vector3.new(6094.0249, 73.7701, 3825.7349), nil)
+XBossToggle(QuestsTab, "Auto Midnight Blade", "XMidnightBlade", {"Cursed Captain"},
+    Vector3.new(916.9286, 181.0928, 33422), Vector3.new(923.2125, 126.9760, 32852.8320))
+XBossToggle(QuestsTab, "Auto Rengoku Sword", "XRengoku", {"Awakened Ice Admiral"},
+    Vector3.new(5668.9780, 28.5200, -6483.3521), nil)
+XBossToggle(QuestsTab, "Auto Bisento V2", "XBisentoV2", {"Greybeard"},
+    Vector3.new(-5023.3833, 28.6520, 4332.3818), nil)
+XBossToggle(QuestsTab, "Auto Swan Glasses", "XAutoSwan", {"Don Swan"},
+    Vector3.new(2286.2004, 15.1778, 863.8389), nil)
+XBossToggle(QuestsTab, "Auto Cavendish Sword", "XCavendish", {"Beautiful Pirate"},
+    Vector3.new(5283.6094, 22.5622, -110.7829), nil)
+XBossToggle(QuestsTab, "Auto Bigmom (Cake Queen)", "XBigmom", {"Cake Queen"},
+    Vector3.new(-709.3133, 381.6006, -11011.3965), nil)
+XBossToggle(QuestsTab, "Auto Training Dummy", "XTrainingDummy", {"Training Dummy"},
+    Vector3.new(3688.0051, 12.7469, 170.2095), nil)
+
+XToggle(QuestsTab, "Auto Rengoku Key", "XRengokuKey", function()
+    if GetBP("Hidden Key") then
+        XEquipByName("Hidden Key")
+        XTravel(Vector3.new(6571.1201, 299.2303, -6967.8418))
+        return
+    end
+    local mob = XFindAny({"Snow Lurker", "Arctic Warrior", "Awakened Ice Admiral"})
+    if mob then
+        KillMobLoop(mob)
+    else
+        XTravel(Vector3.new(5439.7168, 84.4209, -6715.1636))
+    end
+end, 0.8, "Farms the hidden key, then opens the Rengoku door")
+
+XToggle(QuestsTab, "Auto Pole V2 [Beta]", "XPoleV2", function()
+    pcall(function()
+        if not GetBP("Pole (1st Form)") then
+            CommF:InvokeServer("LoadItem", "Pole (1st Form)")
+        end
+        if not GetBP("Pole (2nd Form)") then
+            CommF:InvokeServer("LoadItem", "Pole (2nd Form)")
+        end
+    end)
+end, 2, "Loads both Pole forms so you can level them")
+
+QuestsTab:AddToggle({
+    Name = "Auto Skull Guitar (Progress)",
+    Description = "Tracks the Skull Guitar puzzle steps above",
+    Default = false,
+    Callback = function(Value)
+        _G.XSoulGuitar = Value
+    end
+})
+
+QuestsTab:AddToggle({
+    Name = "Accept Quest Bypass [Risk]",
+    Description = "Stores the bypass flag only; use at your own risk",
+    Default = false,
+    Callback = function(Value)
+        _G.XQuestBypass = Value
+    end
+})
+
+--========================================================--
+--  Sea event helpers
+--========================================================--
+local XWDown = false
+local XSeaLastSkill = 0
+
+task.spawn(function()
+    while _G.__ExtrasGen == XGen do
+        pcall(function()
+            local hum = GetHumanoid()
+            local seat = hum and hum.SeatPart
+            if _G.XAutoPressW and seat and seat:IsA("VehicleSeat") then
+                if not XWDown then
+                    XWDown = true
+                    XVIM:SendKeyEvent(true, Enum.KeyCode.W, false, game)
+                end
+                seat.Throttle = 1
+            elseif XWDown then
+                XWDown = false
+                XVIM:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+            end
+        end)
+        task.wait(0.1)
+    end
+end)
+
+local function XSeaWanted(name)
+    local n = string.lower(name)
+    if _G.XSeaBeast and (string.find(n, "seabeast") or string.find(n, "sea beast")) then return true end
+    if _G.XPGB and string.find(n, "pirate") and string.find(n, "brigade") then return true end
+    if _G.XTerrorShark and (string.find(n, "terrorshark") or string.find(n, "terror shark")) then return true end
+    if _G.XShark and string.find(n, "shark") and not string.find(n, "terror") then return true end
+    if _G.XPiranha and string.find(n, "piranha") then return true end
+    if _G.XFishCrew and string.find(n, "fish crew") then return true end
+    if _G.XHauntedCrew and string.find(n, "haunted crew") then return true end
+    if _G.XFishBoat and (string.find(n, "fishboat") or string.find(n, "fish boat")) then return true end
+    if _G.XLeviathan and string.find(n, "leviathan") then return true end
+    return false
+end
+
+local function XSeaNearest()
+    local hrp = XHRP()
+    if not hrp then return nil end
+    local best, bestDist = nil, 5000
+    local folders = {
+        Workspace:FindFirstChild("Enemies"),
+        Workspace:FindFirstChild("SeaBeasts"),
+    }
+    for _, folder in ipairs(folders) do
+        if folder then
+            for _, obj in ipairs(folder:GetChildren()) do
+                if obj:IsA("Model") and XSeaWanted(obj.Name) then
+                    local hum = obj:FindFirstChildOfClass("Humanoid")
+                    local root = obj:FindFirstChild("HumanoidRootPart")
+                    local healthPart = obj:FindFirstChild("Health")
+                    local hp = hum and hum.Health
+                        or (healthPart and tonumber(healthPart.Value))
+                        or 0
+                    if root and hp > 0 then
+                        local d = (root.Position - hrp.Position).Magnitude
+                        if d < bestDist then
+                            best, bestDist = obj, d
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best, bestDist
+end
+
+local function XSeaUseSkills(target)
+    local skills = _G.XSeaSkills
+    if not skills or os.clock() - XSeaLastSkill < 0.6 then return end
+    XSeaLastSkill = os.clock()
+
+    local groups = {
+        {"Melee", {"Z", "X", "C"}},
+        {"Sword", {"Z", "X"}},
+        {"Blox Fruit", {"Z", "X", "C", "V", "F"}},
+        {"Gun", {"Z", "X"}},
+    }
+    for _, group in ipairs(groups) do
+        local weapon, keys = group[1], group[2]
+        local any = false
+        for _, key in ipairs(keys) do
+            if skills[weapon] and skills[weapon][key] then
+                any = true
+                break
+            end
+        end
+        if any then
+            EquipWeapon(weapon)
+            task.wait(0.05)
+            for _, key in ipairs(keys) do
+                if skills[weapon][key] then XPress(key) end
+            end
+        end
+    end
+end
+
+local function XSeaTick()
+    local target, dist = XSeaNearest()
+    if not target then return end
+    local root = target:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    -- A sea target takes priority over sailing: leave the seat so the
+    -- character can be tweened above the target (same order as the
+    -- reference script). When nothing is around, the boat loop keeps
+    -- driving instead.
+    local hum = GetHumanoid()
+    if hum and (hum.SeatPart or hum.Sit) then
+        pcall(function() hum.Sit = false end)
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+    end
+
+    local water = XWaterTop()
+    local floorY = math.max(root.Position.Y, (water or root.Position.Y) + 25)
+    XTravel(Vector3.new(root.Position.X, floorY + 15, root.Position.Z))
+
+    -- TravelTo blocks until the tween finishes, so the distance from
+    -- before the tween is stale. Re-measure before deciding to attack.
+    local myHrp = XHRP()
+    local nowDist = myHrp and (root.Position - myHrp.Position).Magnitude or dist
+
+    if nowDist and nowDist <= 150 then
+        if target:FindFirstChildOfClass("Humanoid") then
+            AttackTarget(target)
+        else
+            -- Some sea props (e.g. FishBoat) have a Health value but no
+            -- Humanoid, so hit their part directly through the same
+            -- RegisterHit path the farm uses.
+            local part = root or target.PrimaryPart
+            if part and RegisterHitRemote then
+                pcall(function()
+                    RegisterHitRemote:FireServer(part, {{target, part}}, nil, tostring(math.random(10000000, 99999999)))
+                end)
+            end
+        end
+    end
+    if nowDist and nowDist <= 450 and _G.XSeaSkills then
+        XSeaUseSkills(target)
+    end
+end
+
+local function XSeaTargetToggle(tab, name, flag, desc)
+    tab:AddToggle({
+        Name = name,
+        Description = desc,
+        Default = false,
+        Callback = function(Value)
+            _G[flag] = Value
+            if Value then
+                XStart("XSeaTick", 0.3, XSeaTick)
+            else
+                local any = _G.XSeaBeast or _G.XPGB or _G.XShark or _G.XPiranha
+                    or _G.XTerrorShark or _G.XFishCrew or _G.XHauntedCrew
+                    or _G.XFishBoat or _G.XLeviathan
+                if not any then XStop("XSeaTick") end
+            end
+        end
+    })
+end
+
+--========================================================--
+--  Sea Events
+--========================================================--
+local SeaTab = Window:MakeTab({"Sea Events", "sailboat"})
+
+SeaTab:AddSection("Boat")
+
+SeaTab:AddDropdown({
+    Name = "Select Boat",
+    Options = {
+        "Guardian", "PirateGrandBrigade", "MarineGrandBrigade", "PirateBrigade",
+        "MarineBrigade", "PirateSloop", "MarineSloop", "Beast Hunter",
+    },
+    Default = "Guardian",
+    Callback = function(Value)
+        _G.XSelectedBoat = Value
+    end
+})
+
+SeaTab:AddDropdown({
+    Name = "Select Level Sea",
+    Options = {"Lv 1", "Lv 2", "Lv 3", "Lv 4", "Lv 5", "Lv 6", "Lv Infinite"},
+    Default = "Lv 1",
+    Callback = function(Value)
+        _G.XDangerSea = Value
+    end
+})
+
+XButton(SeaTab, "Buy Selected Boat", function()
+    local boat = _G.XSelectedBoat or "Guardian"
+    XTravel(XBoatDealerPos())
+    local hrp = XHRP()
+    if hrp and (hrp.Position - XBoatDealerPos()).Magnitude < 15 then
+        pcall(function() CommF:InvokeServer("BuyBoat", boat) end)
+        XNotify("Boat Shop", "Bought " .. boat)
+    else
+        XNotify("Boat Shop", "Tweening to the boat dealer...")
+    end
+end)
+
+XButton(SeaTab, "Remove Lighting Effect", function()
+    pcall(function()
+        local lighting = game:GetService("Lighting")
+        for _, name in ipairs({"BaseAtmosphere", "LightingLayers", "SeaTerrorCC", "FantasySky"}) do
+            local obj = lighting:FindFirstChild(name)
+            if obj then obj:Destroy() end
+        end
+        lighting.GlobalShadows = false
+        lighting.FogEnd = 9000000000
+        lighting.Brightness = 2
+        XNotify("Lighting", "Removed fog effects")
+    end)
+end)
+
+SeaTab:AddToggle({
+    Name = "Auto Press W (Auto Drive)",
+    Description = "Holds W while you are seated in a boat",
+    Default = false,
+    Callback = function(Value)
+        _G.XAutoPressW = Value
+        if not Value and XWDown then
+            XWDown = false
+            pcall(function() XVIM:SendKeyEvent(false, Enum.KeyCode.W, false, game) end)
+        end
+    end
+})
+
+XToggle(SeaTab, "No Clip Ship", "XNoClipShip", function()
+    local boats = Workspace:FindFirstChild("Boats")
+    if not boats then return end
+    for _, boat in ipairs(boats:GetChildren()) do
+        for _, part in ipairs(boat:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end
+end, 0.5)
+
+XToggle(SeaTab, "Activate Boat Speed", "XBoatSpeed", function()
+    local hum = GetHumanoid()
+    local seat = hum and hum.SeatPart
+    if seat and seat:IsA("VehicleSeat") then
+        seat.MaxSpeed = tonumber(_G.XBoatSpeedValue) or 300
+        seat.Torque = 0.2
+        seat.TurnSpeed = 5
+    end
+end, 0.2)
+
+SeaTab:AddTextBox({
+    Title = "Boat Speed Value",
+    Default = "300",
+    PlaceholderText = "300",
+    Callback = function(Value)
+        local num = tonumber(Value)
+        if num and num > 0 then
+            _G.XBoatSpeedValue = num
+        end
+    end
+})
+
+local function XSeaFarmTick()
+    if not XAlive() then return end
+
+    local boat = XMyBoat()
+    if not boat then
+        XTravel(XBoatDealerPos())
+        local hrp = XHRP()
+        if hrp and (hrp.Position - XBoatDealerPos()).Magnitude < 15 then
+            pcall(function() CommF:InvokeServer("BuyBoat", _G.XSelectedBoat or "Guardian") end)
+        end
+        return
+    end
+
+    local hum = GetHumanoid()
+    local seat = XBoatSeat(boat)
+    if hum and not hum.Sit and seat then
+        XTravel(seat.Position + Vector3.new(0, 2, 0))
+        return
+    end
+
+    -- Already seated: drive the boat instead of tweening the character
+    -- (tweening a seated character fights the vehicle physics).
+    if seat then
+        pcall(function()
+            seat.Throttle = 1
+            seat.Steer = 0
+        end)
+    end
+end
+
+XToggle(SeaTab, "Auto Start Farm (Sail Out)", "XSeaFarm", XSeaFarmTick, 0.8,
+    "Buys/sits on a boat and sails to the event area")
+
+SeaTab:AddSection("Sea Event Targets")
+
+XSeaTargetToggle(SeaTab, "Auto Attack Sea Beast", "XSeaBeast")
+XSeaTargetToggle(SeaTab, "Auto Attack Pirate GrandBrigade", "XPGB")
+XSeaTargetToggle(SeaTab, "Auto Shark", "XShark")
+XSeaTargetToggle(SeaTab, "Auto Piranha", "XPiranha")
+XSeaTargetToggle(SeaTab, "Auto Terror Shark", "XTerrorShark")
+XSeaTargetToggle(SeaTab, "Auto Fish Crew Member", "XFishCrew")
+XSeaTargetToggle(SeaTab, "Auto Haunted Crew Member", "XHauntedCrew")
+XSeaTargetToggle(SeaTab, "Auto Attack Fish Boat", "XFishBoat")
+
+SeaTab:AddSection("Frozen Dimension")
+
+XButton(SeaTab, "Buy Spy", function()
+    pcall(function() CommF:InvokeServer("InfoLeviathan", "2") end)
+end)
+
+XToggle(SeaTab, "Teleport Frozen Dimension", "XFrozenTP", function()
+    local map = Workspace:FindFirstChild("Map")
+    local gate = map and map:FindFirstChild("LeviathanGate")
+    if gate then
+        XTravel(gate.Position)
+        pcall(function() CommF:InvokeServer("OpenLeviathanGate") end)
+    end
+end, 0.5)
+
+XSeaTargetToggle(SeaTab, "Auto Attack Leviathan", "XLeviathan")
+
+SeaTab:AddSection("Kitsune Island")
+
+XToggle(SeaTab, "Auto Find Kitsune Island", "XKitsuneFind", function()
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = origin and origin:FindFirstChild("Locations")
+    local island = locs and locs:FindFirstChild("Kitsune Island", true)
+    if island then
+        local pos = XLocPos(island)
+        if pos then XTravel(pos + Vector3.new(0, 500, 0)) end
+        return
+    end
+    XSeaFarmTick()
+end, 0.8, "Sails until the Kitsune Island spawns, then tweens to it")
+
+XToggle(SeaTab, "Auto Teleport to Shrine", "XKitsuneShrine", function()
+    local map = Workspace:FindFirstChild("Map")
+    local island = map and map:FindFirstChild("KitsuneIsland")
+    local shrine = island and island:FindFirstChild("ShrineActive")
+    if shrine then
+        local part = shrine:FindFirstChild("NeonShrinePart", true)
+        if part then
+            local net = XNetRemote("RE/TouchKitsuneStatue")
+            if net then pcall(function() net:FireServer() end) end
+            XTravel(part.Position + Vector3.new(0, 2, 0))
+        end
+    else
+        local origin = Workspace:FindFirstChild("_WorldOrigin")
+        local locs = origin and origin:FindFirstChild("Locations")
+        local loc = locs and locs:FindFirstChild("Kitsune Island", true)
+        local pos = XLocPos(loc)
+        if pos then XTravel(pos + Vector3.new(0, 500, 0)) end
+    end
+end, 0.4)
+
+XToggle(SeaTab, "Auto Collect Azure Ember", "XKitsuneEmber", function()
+    local ember = Workspace:FindFirstChild("EmberTemplate")
+    local part = ember and ember:FindFirstChild("Part")
+    if part then
+        XTravel(part.Position)
+        return
+    end
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = origin and origin:FindFirstChild("Locations")
+    local loc = locs and locs:FindFirstChild("Kitsune Island", true)
+    local pos = XLocPos(loc)
+    if pos then
+        XTravel(pos + Vector3.new(0, 500, 0))
+        local pray = XNetRemote("RF/KitsuneStatuePray")
+        if pray then pcall(function() pray:InvokeServer() end) end
+    end
+end, 0.4)
+
+XToggle(SeaTab, "Auto Trade Azure Ember", "XKitsuneTrade", function()
+    local pray = XNetRemote("RF/KitsuneStatuePray")
+    if pray then pcall(function() pray:InvokeServer() end) end
+end, 0.6)
+
+XButton(SeaTab, "Trade Items Azure", function()
+    local pray = XNetRemote("RF/KitsuneStatuePray")
+    if pray then pcall(function() pray:InvokeServer() end) end
+end)
+
+XButton(SeaTab, "Talk with Kitsune Statue", function()
+    local net = XNetRemote("RE/TouchKitsuneStatue")
+    if net then pcall(function() net:FireServer() end) end
+end)
+
+SeaTab:AddSection("Skill Selection (Sea Farm)")
+
+_G.XSeaSkills = _G.XSeaSkills or {
+    Melee = {Z = false, X = false, C = false},
+    Sword = {Z = false, X = false},
+    ["Blox Fruit"] = {Z = false, X = false, C = false, V = false, F = false},
+    Gun = {Z = false, X = false},
+}
+
+local function XSeaSkillToggle(weapon, key)
+    SeaTab:AddToggle({
+        Name = weapon .. " " .. key,
+        Default = _G.XSeaSkills[weapon][key] == true,
+        Callback = function(Value)
+            _G.XSeaSkills[weapon][key] = Value
+        end
+    })
+end
+
+for _, weapon in ipairs({"Melee", "Sword", "Blox Fruit", "Gun"}) do
+    local keys = (weapon == "Blox Fruit") and {"Z", "X", "C", "V", "F"}
+        or (weapon == "Melee") and {"Z", "X", "C"}
+        or {"Z", "X"}
+    for _, key in ipairs(keys) do
+        XSeaSkillToggle(weapon, key)
+    end
+end
+
+--========================================================--
+--  Auto Fishing
+--========================================================--
+local FishTab = Window:MakeTab({"Auto Fishing", "fish"})
+
+FishTab:AddSection("Fishing")
+
+FishTab:AddDropdown({
+    Name = "Select Fishing Rod",
+    Options = {"Fishing Rod", "Gold Rod", "Shark Rod", "Shell Rod", "Treasure Rod"},
+    Default = "Fishing Rod",
+    Callback = function(Value)
+        _G.XSelectedRod = Value
+    end
+})
+
+FishTab:AddDropdown({
+    Name = "Select Bait",
+    Options = {
+        "Basic Bait", "Kelp Bait", "Good Bait", "Abyssal Bait",
+        "Frozen Bait", "Epic Bait", "Carnivore Bait",
+    },
+    Default = "Basic Bait",
+    Callback = function(Value)
+        _G.XSelectedBait = Value
+        if _G.XAutoBuyBait then
+            local craft = XCraftRemote()
+            if craft then
+                pcall(function() craft:InvokeServer("Craft", _G.XSelectedBait, {}) end)
+            end
+        end
+    end
+})
+
+XToggle(FishTab, "Auto Buy Bait", "XAutoBuyBait", function()
+    local craft = XCraftRemote()
+    if craft and _G.XSelectedBait then
+        pcall(function() craft:InvokeServer("Craft", _G.XSelectedBait, {}) end)
+    end
+end, 2)
+
+local function XFishingTick()
+    local char = GetCharacter()
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local rodName = _G.XSelectedRod or "Fishing Rod"
+    local tool = char:FindFirstChild(rodName)
+    if not tool then
+        local bag = LocalPlayer:FindFirstChild("Backpack")
+        local rod = bag and bag:FindFirstChild(rodName)
+        if not rod then
+            XNotify("Auto Fish", "Please buy/equip: " .. rodName)
+            return
+        end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then pcall(function() hum:EquipTool(rod) end) end
+        tool = rod
+    end
+
+    local request = XFishingRequest()
+    if not request then return end
+
+    local state = tool:GetAttribute("State")
+    local serverState = tool:GetAttribute("ServerState")
+
+    if state == "ReeledIn" or serverState == "ReeledIn" then
+        local head = char:FindFirstChild("Head")
+        local origin = head and head.Position or hrp.Position
+        local direction = hrp.CFrame.LookVector * 100
+        local params = RaycastParams.new()
+        pcall(function() params.FilterType = Enum.RaycastFilterType.Exclude end)
+        params.FilterDescendantsInstances = {char}
+        local result = Workspace:Raycast(origin, direction, params)
+        local targetPos = result and result.Position or (origin + direction)
+        pcall(function()
+            request:InvokeServer("StartCasting")
+            task.wait(0.05)
+            request:InvokeServer("CastLineAtLocation", targetPos, 100, true)
+        end)
+    elseif serverState == "Biting" then
+        pcall(function()
+            request:InvokeServer("Catching", true)
+            task.wait(0.1)
+            request:InvokeServer("Catch", 1)
+        end)
+        XNotify("Auto Fish", "New item caught")
+    end
+end
+
+XToggle(FishTab, "Auto Fishing", "XAutoFishing", XFishingTick, 0.4,
+    "Casts, reels and catches automatically")
+
+XToggle(FishTab, "Auto Quest Fishing", "XFishQuest", function()
+    if not XQuestVisible() then
+        local jobs = XJobsRemote()
+        if jobs then pcall(function() jobs:InvokeServer("FishingNPC", "Angler", "AskQuest") end) end
+    end
+end, 1.5)
+
+XToggle(FishTab, "Auto Complete Quest", "XFishComplete", function()
+    local jobs = XJobsRemote()
+    if jobs then pcall(function() jobs:InvokeServer("FishingNPC", "FinishQuest") end) end
+end, 5)
+
+XToggle(FishTab, "Auto Sell Fish", "XFishSell", function()
+    local jobs = XJobsRemote()
+    if jobs then pcall(function() jobs:InvokeServer("FishingNPC", "SellFish") end) end
+end, 5)
+
+XToggle(FishTab, "Auto Use Rod Skill", "XFishSkill", function()
+    local abilities = XToolAbilitiesRemote()
+    if abilities then pcall(function() abilities:InvokeServer("Z", true) end) end
+end, 0.5)
+
+--========================================================--
+--  Mirage & Race
+--========================================================--
+local MirageTab = Window:MakeTab({"Mirage & Race", "moon"})
+
+MirageTab:AddSection("Status")
+
+local XMoonStatus = MirageTab:AddParagraph({Title = "Full Moon", Desc = "Checking..."})
+local XMirageStatus = MirageTab:AddParagraph({Title = "Mirage Island", Desc = "Checking..."})
+local XTierStatus = MirageTab:AddParagraph({Title = "Race V4 Tiers", Desc = "Checking..."})
+
+task.spawn(function()
+    while _G.__ExtrasGen == XGen do
+        pcall(function()
+            local lighting = game:GetService("Lighting")
+            local sky = lighting:FindFirstChild("FantasySky") or lighting:FindFirstChild("Sky")
+            local moonId = sky and sky.MoonTextureId
+            local phases = {
+                ["http://www.roblox.com/asset/?id=9709135895"] = "Moon 0/8",
+                ["http://www.roblox.com/asset/?id=9709139597"] = "Moon 1/8",
+                ["http://www.roblox.com/asset/?id=9709143733"] = "Moon 2/8",
+                ["http://www.roblox.com/asset/?id=9709149052"] = "Moon 3/8 [Next Night]",
+                ["http://www.roblox.com/asset/?id=9709149431"] = "Moon 4/8 [Full Moon]",
+                ["http://www.roblox.com/asset/?id=9709149680"] = "Moon 5/8 [Last Night]",
+                ["http://www.roblox.com/asset/?id=9709150086"] = "Moon 6/8",
+                ["http://www.roblox.com/asset/?id=9709150401"] = "Moon 7/8",
+            }
+            XMoonStatus:SetDesc(phases[moonId] or "Moon 0/8")
+
+            local map = Workspace:FindFirstChild("Map")
+            local mystic = map and map:FindFirstChild("MysticIsland")
+            local origin = Workspace:FindFirstChild("_WorldOrigin")
+            local locs = origin and origin:FindFirstChild("Locations")
+            local loc = locs and locs:FindFirstChild("Mirage Island", true)
+            XMirageStatus:SetDesc((mystic or loc) and "Active" or "Not found")
+
+            local data = LocalPlayer:FindFirstChild("Data")
+            local race = data and data:FindFirstChild("Race")
+            local tier = race and race:FindFirstChild("C")
+            XTierStatus:SetDesc("Tiers - V4: " .. tostring(tier and tier.Value or 0))
+        end)
+        task.wait(2)
+    end
+end)
+
+local function XMirageParts()
+    local map = Workspace:FindFirstChild("Map")
+    local mystic = map and map:FindFirstChild("MysticIsland")
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = origin and origin:FindFirstChild("Locations")
+    local loc = locs and locs:FindFirstChild("Mirage Island", true)
+    return mystic, loc
+end
+
+local function XSailOut()
+    -- Same routine as the Sea Events "Auto Start Farm" toggle.
+    return XSeaFarmTick()
+end
+
+MirageTab:AddSection("Mirage Island")
+
+XToggle(MirageTab, "Auto Find Mirage Island", "XFindMirage", function()
+    local mystic, loc = XMirageParts()
+    if loc then
+        local pos = XLocPos(loc)
+        if pos then XTravel(pos + Vector3.new(0, 300, 0)) end
+        return
+    end
+    if mystic then
+        local center = mystic:FindFirstChild("Center")
+        if center then XTravel(center.Position + Vector3.new(0, 300, 0)) end
+        return
+    end
+    XSailOut()
+end, 0.8)
+
+XToggle(MirageTab, "Auto Tween To Mirage Island", "XMirageTween", function()
+    local _, loc = XMirageParts()
+    local pos = XLocPos(loc)
+    if pos then XTravel(pos + Vector3.new(0, 333, 0)) end
+end, 0.5)
+
+XToggle(MirageTab, "Auto Tween To Highest Point", "XHighestMirage", function()
+    local mystic = XMirageParts()
+    if mystic then
+        local center = mystic:FindFirstChild("Center")
+        if center then XTravel(center.Position + Vector3.new(0, 400, 0)) end
+    end
+end, 1)
+
+XToggle(MirageTab, "ESP Mirage Island", "XMirageESP", function()
+    local mystic = XMirageParts()
+    if not mystic then return end
+    if _G.XMirageHighlight and _G.XMirageHighlight.Parent == mystic then return end
+    pcall(function()
+        if _G.XMirageHighlight then _G.XMirageHighlight:Destroy() end
+        local highlight = Instance.new("Highlight")
+        highlight.Name = "RedzMirageESP"
+        highlight.FillColor = Color3.fromRGB(120, 80, 255)
+        highlight.FillTransparency = 0.5
+        highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+        highlight.Parent = mystic
+        _G.XMirageHighlight = highlight
+    end)
+end, 1)
+
+XToggle(MirageTab, "Auto Collect Mirage Chest", "XMirageChest", function()
+    local chest, dist = XNearestTagged("_ChestTagged", 5000)
+    if chest then
+        if not chest:GetAttribute("IsDisabled") then
+            XTravel(chest:GetPivot().Position)
+        end
+    end
+end, 0.3)
+
+XToggle(MirageTab, "Change Transparency (See Mirage)", "XMirageSee", function()
+    local mystic = XMirageParts()
+    if not mystic then return end
+    for _, part in ipairs(mystic:GetChildren()) do
+        if part.Name == "Part" then
+            pcall(function()
+                part.Transparency = (part.ClassName == "MeshPart") and 0 or 1
+            end)
+        end
+    end
+end, 1)
+
+XToggle(MirageTab, "Auto Collect Gear", "XMirageGear", function()
+    local mystic = XMirageParts()
+    if not mystic then return end
+    for _, part in ipairs(mystic:GetChildren()) do
+        if part.Name == "Part" and part.ClassName == "MeshPart" then
+            XTravel(part.Position)
+            break
+        end
+    end
+end, 0.5)
+
+XToggle(MirageTab, "Auto Tween Advanced Fruit Dealer", "XAdvDealer", function()
+    local npcs = ReplicatedStorage:FindFirstChild("NPCs")
+    if not npcs then return end
+    for _, npc in ipairs(npcs:GetChildren()) do
+        if npc.Name == "Advanced Fruit Dealer" then
+            local hrp = npc:FindFirstChild("HumanoidRootPart")
+            if hrp then XTravel(hrp.Position) end
+        end
+    end
+end, 0.8)
+
+MirageTab:AddSection("Temple of Time / Race V4")
+
+XButton(MirageTab, "Teleport to Temple of Time", function()
+    XTravel(Vector3.new(28286.3555, 14895.3018, 102.6247))
+end)
+
+XButton(MirageTab, "Teleport to Ancient One", function()
+    XTravel(Vector3.new(28286.3555, 14895.3018, 102.6247))
+    task.wait(0.8)
+    XTravel(Vector3.new(28981.5527, 14888.4268, -120.2458))
+end)
+
+XButton(MirageTab, "Teleport to Ancient Clock", function()
+    XTravel(Vector3.new(28286.3555, 14895.3018, 102.6247))
+    task.wait(0.8)
+    XTravel(Vector3.new(29549, 15069, -88))
+end)
+
+XButton(MirageTab, "Talk With Stone", function()
+    pcall(function()
+        CommF:InvokeServer("RaceV4Progress", "Begin")
+        CommF:InvokeServer("RaceV4Progress", "Check")
+        CommF:InvokeServer("RaceV4Progress", "Teleport")
+        CommF:InvokeServer("RaceV4Progress", "Continue")
+    end)
+    XNotify("Race V4", "Talked with the stone")
+end)
+
+XToggle(MirageTab, "Auto Pull Lever", "XPullLever", function()
+    local map = Workspace:FindFirstChild("Map")
+    local temple = map and map:FindFirstChild("Temple of Time")
+    if not temple then return end
+    for _, obj in ipairs(temple:GetDescendants()) do
+        if obj.Name == "ProximityPrompt" then
+            FireProximityPrompt(obj)
+        end
+    end
+end, 1)
+
+XToggle(MirageTab, "Auto Train V4", "XTrainV4", function()
+    local char = GetCharacter()
+    local energy = char and char:FindFirstChild("RaceEnergy")
+    local transformed = char and char:FindFirstChild("RaceTransformed")
+    if energy and energy.Value == 1 then
+        XPress("Y")
+        pcall(function() CommF:InvokeServer("UpgradeRace", "Buy") end)
+        XTravel(Vector3.new(-8987.0410, 215.8621, 5886.7104))
+    elseif transformed and transformed.Value == false then
+        local mob = XFindAny({"Reborn Skeleton", "Living Zombie", "Demonic Soul", "Posessed Mummy"})
+        if mob then
+            KillMobLoop(mob)
+        else
+            XTravel(Vector3.new(-9495.6807, 453.5862, 5977.3486))
+        end
+    end
+end, 0.6)
+
+XToggle(MirageTab, "Auto Teleport to Race Doors", "XRaceDoors", function()
+    local data = LocalPlayer:FindFirstChild("Data")
+    local race = data and data:FindFirstChild("Race")
+    local name = race and tostring(race.Value) or ""
+    local doors = {
+        Mink = Vector3.new(29020.6602, 14889.4268, -379.2683),
+        Fishman = Vector3.new(28224.0566, 14889.4268, -210.5872),
+        Cyborg = Vector3.new(28492.4141, 14894.4268, -422.1100),
+        Skypiea = Vector3.new(28967.4082, 14918.0752, 234.3120),
+        Ghoul = Vector3.new(28672.7207, 14889.1279, 454.5962),
+        Human = Vector3.new(29237.2949, 14889.4268, -206.9496),
+    }
+    local door = doors[name]
+    if door then XTravel(door) end
+end, 1)
+
+XToggle(MirageTab, "Auto Complete Trials", "XTrials", function()
+    local map = Workspace:FindFirstChild("Map")
+    if not map then return end
+    local data = LocalPlayer:FindFirstChild("Data")
+    local race = data and data:FindFirstChild("Race")
+    local name = race and tostring(race.Value) or ""
+
+    if name == "Mink" then
+        local trial = map:FindFirstChild("MinkTrial")
+        local ceiling = trial and trial:FindFirstChild("Ceiling")
+        if ceiling then XTravel(ceiling.Position + Vector3.new(0, -20, 0)) end
+    elseif name == "Fishman" then
+        local beasts = Workspace:FindFirstChild("SeaBeasts")
+        local origin = Workspace:FindFirstChild("_WorldOrigin")
+        local locs = origin and origin:FindFirstChild("Locations")
+        local trialLoc = locs and locs:FindFirstChild("Trial of Water")
+        if beasts and trialLoc then
+            for _, beast in ipairs(beasts:GetChildren()) do
+                local hrp = beast:FindFirstChild("HumanoidRootPart")
+                local health = beast:FindFirstChild("Health")
+                if hrp and health and health.Value > 0 and (hrp.Position - trialLoc.Position).Magnitude <= 1500 then
+                    XTravel(hrp.Position + Vector3.new(0, 300, 0))
+                    AttackTarget(beast)
+                    break
+                end
+            end
+        end
+    elseif name == "Cyborg" then
+        local trial = map:FindFirstChild("CyborgTrial")
+        local floor = trial and trial:FindFirstChild("Floor")
+        if floor then XTravel(floor.Position + Vector3.new(0, 500, 0)) end
+    elseif name == "Skypiea" then
+        local trial = map:FindFirstChild("SkyTrial")
+        local model = trial and trial:FindFirstChild("Model")
+        local finish = model and model:FindFirstChild("FinishPart")
+        if finish then XTravel(finish.Position) end
+    else
+        local mob = XFindAny({"Ancient Vampire", "Ancient Zombie"})
+        if mob then KillMobLoop(mob) end
+    end
+end, 0.8)
+
+XToggle(MirageTab, "Auto Kill Player After Trial", "XTrialKill", function()
+    local hrp = XHRP()
+    if not hrp then return end
+    local chars = Workspace:FindFirstChild("Characters")
+    if not chars then return end
+    for _, plrChar in ipairs(chars:GetChildren()) do
+        if plrChar.Name ~= LocalPlayer.Name then
+            local hum = plrChar:FindFirstChildOfClass("Humanoid")
+            local root = plrChar:FindFirstChild("HumanoidRootPart")
+            if hum and root and hum.Health > 0 and (root.Position - hrp.Position).Magnitude <= 250 then
+                KillMobLoop(plrChar)
+                break
+            end
+        end
+    end
+end, 0.5)
+
+MirageTab:AddSection("Moon / Race Abilities")
+
+local function XLookAtMoon()
+    local lighting = game:GetService("Lighting")
+    local camera = Workspace.CurrentCamera
+    local char = GetCharacter()
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local moonDir = lighting:GetMoonDirection()
+    if camera then
+        camera.CFrame = CFrame.new(camera.CFrame.Position, camera.CFrame.Position + moonDir)
+    end
+    if hrp then
+        hrp.CFrame = CFrame.new(hrp.Position, hrp.Position + moonDir)
+    end
+end
+
+XToggle(MirageTab, "Auto Look At Moon", "XLookMoon", function()
+    XLookAtMoon()
+    if XCommE then pcall(function() XCommE:FireServer("ActivateAbility") end) end
+end, 0.2)
+
+XToggle(MirageTab, "Look Moon + Auto V3", "XMoonV3", function()
+    XLookAtMoon()
+    if XCommE then pcall(function() XCommE:FireServer("ActivateAbility") end) end
+    XPress("T")
+end, 0.5)
+
+MirageTab:AddSection("Upgrade Races V2 / V3")
+
+local function XRaceUpgradeTick(finish)
+    local alchemist
+    pcall(function() alchemist = CommF:InvokeServer("Alchemist", "1") end)
+
+    if alchemist ~= -2 then
+        if alchemist == 0 then
+            pcall(function() CommF:InvokeServer("Alchemist", "2") end)
+        elseif alchemist == 1 then
+            if not GetBP("Flower 1") then
+                local flower = Workspace:FindFirstChild("Flower1")
+                if flower then XTravel(flower.Position) end
+            elseif not GetBP("Flower 2") then
+                local flower = Workspace:FindFirstChild("Flower2")
+                if flower then XTravel(flower.Position) end
+            elseif not GetBP("Flower 3") then
+                local mob = FindEnemyByName("Swan Pirate")
+                if mob then
+                    KillMobLoop(mob)
+                else
+                    XTravel(Vector3.new(980.0985, 121.3313, 1287.2094))
+                end
+            end
+        elseif alchemist == 2 then
+            pcall(function() CommF:InvokeServer("Alchemist", "3") end)
+        end
+        return
+    end
+
+    local wen
+    pcall(function() wen = CommF:InvokeServer("Wenlocktoad", "1") end)
+    if wen == 0 then
+        pcall(function() CommF:InvokeServer("Wenlocktoad", "2") end)
+    elseif wen == 1 then
+        finish()
+    end
+end
+
+XToggle(MirageTab, "Auto Upgrade Mink", "XInfMink", function()
+    XRaceUpgradeTick(function()
+        pcall(function() CommF:InvokeServer("Wenlocktoad", "2") end)
+    end)
+end, 1.2)
+
+XToggle(MirageTab, "Auto Upgrade Human", "XInfEnergy", function()
+    XRaceUpgradeTick(function()
+        local boss = XFindAny({"Fajita", "Jeremy", "Diamond"})
+        if boss then
+            KillMobLoop(boss)
+        else
+            XTravel(Vector3.new(-2172.7400, 103.3222, -4015.0254))
+        end
+    end)
+end, 1.2)
+
+XToggle(MirageTab, "Auto Upgrade Angel", "XInfSoru", function()
+    XRaceUpgradeTick(function()
+        local chars = Workspace:FindFirstChild("Characters")
+        if not chars then return end
+        for _, plrChar in ipairs(chars:GetChildren()) do
+            if plrChar.Name ~= LocalPlayer.Name then
+                local data = Players:FindFirstChild(plrChar.Name)
+                local pdata = data and data:FindFirstChild("Data")
+                local race = pdata and pdata:FindFirstChild("Race")
+                if race and tostring(race.Value) == "Skypiea" then
+                    local hum = plrChar:FindFirstChildOfClass("Humanoid")
+                    local root = plrChar:FindFirstChild("HumanoidRootPart")
+                    if hum and root and hum.Health > 0 then
+                        XTravel(root.Position + Vector3.new(0, 8, 0))
+                        AttackTarget(plrChar)
+                    end
+                end
+            end
+        end
+    end)
+end, 1.2)
+
+XToggle(MirageTab, "Auto Upgrade Fishman", "XInfObservation", function()
+    XRaceUpgradeTick(function()
+        local boss = XFindAny({"Fishman Lord", "Captain Elephant"})
+        if boss then
+            KillMobLoop(boss)
+        else
+            XTravel(Vector3.new(-12512.1387, 340.3928, -9872.8203))
+        end
+    end)
+end, 1.2)
+
+--========================================================--
+--  Volcano & Dojo
+--========================================================--
+local VolcanoTab = Window:MakeTab({"Volcano & Dojo", "fire"})
+
+VolcanoTab:AddSection("Prehistoric Island")
+
+local XPrehistoricStatus = VolcanoTab:AddParagraph({Title = "Prehistoric Island", Desc = "Checking..."})
+
+task.spawn(function()
+    while _G.__ExtrasGen == XGen do
+        pcall(function()
+            local map = Workspace:FindFirstChild("Map")
+            local origin = Workspace:FindFirstChild("_WorldOrigin")
+            local locs = origin and origin:FindFirstChild("Locations")
+            local active = (map and map:FindFirstChild("PrehistoricIsland"))
+                or (locs and locs:FindFirstChild("Prehistoric Island", true))
+            XPrehistoricStatus:SetDesc(active and "Active" or "Not found")
+        end)
+        task.wait(2)
+    end
+end)
+
+local function XPrehistoricIsland()
+    local map = Workspace:FindFirstChild("Map")
+    local island = map and map:FindFirstChild("PrehistoricIsland")
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = origin and origin:FindFirstChild("Locations")
+    local loc = locs and locs:FindFirstChild("Prehistoric Island", true)
+    return island, loc
+end
+
+XToggle(VolcanoTab, "Auto Find Prehistoric Island", "XPreFind", function()
+    local island, loc = XPrehistoricIsland()
+    if island then
+        local core = island:FindFirstChild("Core")
+        if core then XTravel(core.Position + Vector3.new(0, 60, 0)) end
+        return
+    end
+    if loc then
+        local pos = XLocPos(loc)
+        if pos then XTravel(pos + Vector3.new(0, 60, 0)) end
+        return
+    end
+    XSailOut()
+end, 0.8)
+
+XToggle(VolcanoTab, "Auto Start Prehistoric Event", "XPreStart", function()
+    local island = XPrehistoricIsland()
+    if not island then return end
+    local core = island:FindFirstChild("Core")
+    local activation = core and core:FindFirstChild("ActivationPrompt", true)
+    if activation then
+        XTravel(activation.Position)
+        FireProximityPrompt(activation:FindFirstChild("ProximityPrompt"))
+        XPress("E")
+    end
+end, 0.8)
+
+XToggle(VolcanoTab, "Auto Patch (Remove Lava)", "XPreLava", function()
+    local island = XPrehistoricIsland()
+    if not island then return end
+
+    for _, obj in ipairs(island:GetDescendants()) do
+        if (obj:IsA("BasePart") or obj:IsA("MeshPart")) and string.find(string.lower(obj.Name), "lava") then
+            obj:Destroy()
+        end
+    end
+
+    local core = island:FindFirstChild("Core")
+    local interior = core and core:FindFirstChild("InteriorLava")
+    if interior then interior:Destroy() end
+
+    -- Remove stray touch pads (same as the reference script) but keep
+    -- the trial teleporter working.
+    local trialTp = island:FindFirstChild("TrialTeleport")
+    for _, obj in ipairs(island:GetDescendants()) do
+        if obj.Name == "TouchInterest" and not (trialTp and obj:IsDescendantOf(trialTp)) then
+            pcall(function() obj.Parent:Destroy() end)
+        end
+    end
+end, 0.3)
+
+XToggle(VolcanoTab, "Auto Kill Lava Golem", "XPreGolem", function()
+    local golem = FindEnemyByName("Lava Golem")
+    if golem then
+        local root = golem:FindFirstChild("HumanoidRootPart")
+        local hum = golem:FindFirstChildOfClass("Humanoid")
+        if root then
+            XTravel(root.Position + Vector3.new(0, 30, 0))
+            if hum then pcall(function() hum:ChangeState(15) end) end
+            AttackTarget(golem)
+        end
+    end
+end, 0.3)
+
+XToggle(VolcanoTab, "Auto Collect Dino Bones", "XDinoBones", function()
+    for _, obj in ipairs(Workspace:GetChildren()) do
+        if obj.Name == "DinoBone" and obj:IsA("BasePart") then
+            XTravel(obj.Position)
+            return
+        end
+    end
+end, 0.4)
+
+local function XDragonEggTick()
+    local island = XPrehistoricIsland()
+    if not island then return end
+    local core = island:FindFirstChild("Core")
+    local eggs = core and core:FindFirstChild("SpawnedDragonEggs")
+    local egg = eggs and eggs:FindFirstChild("DragonEgg")
+    local molten = egg and egg:FindFirstChild("Molten")
+    if molten then
+        XTravel(molten.Position)
+        FireProximityPrompt(molten:FindFirstChild("ProximityPrompt"))
+    end
+end
+
+XToggle(VolcanoTab, "Auto Collect Dragon Eggs", "XDragonEggs", XDragonEggTick, 0.5)
+
+VolcanoTab:AddSection("Volcanic Crafting")
+
+XButton(VolcanoTab, "Craft Volcanic Magnet (Manual)", function()
+    local craft = XCraftRemote()
+    if craft then
+        pcall(function() craft:InvokeServer("PossibleHardcode", "Volcanic Magnet") end)
+        XNotify("Crafting", "Attempted to craft Volcanic Magnet")
+    end
+end)
+
+XToggle(VolcanoTab, "Auto Craft Volcanic Magnet", "XAutoMagnet", function()
+    local craft = XCraftRemote()
+    if craft then
+        pcall(function() craft:InvokeServer("PossibleHardcode", "Volcanic Magnet") end)
+    end
+end, 30)
+
+VolcanoTab:AddSection("Drago Trials")
+
+local function XDragonQuest(cmd)
+    local remote = XNetRemote("RF/InteractDragonQuest")
+    if remote then
+        pcall(function() remote:InvokeServer({NPC = "Dragon Wizard", Command = cmd}) end)
+    end
+end
+
+XToggle(VolcanoTab, "Tween To Upgrade Drago Trial", "XUPGDrago", function()
+    XTravel(Vector3.new(5814.4272, 1208.3268, 884.5786))
+    XDragonQuest("Upgrade")
+end, 1.5)
+
+XToggle(VolcanoTab, "Auto Drago (V1) - Dragon Egg", "XDragoV1", XDragonEggTick, 0.6)
+
+XToggle(VolcanoTab, "Auto Drago (V2) - Fire Flowers", "XDragoV2", function()
+    local flowers = Workspace:FindFirstChild("FireFlowers")
+    if flowers then
+        for _, flower in ipairs(flowers:GetChildren()) do
+            if flower:IsA("Model") and flower.PrimaryPart then
+                XTravel(flower.PrimaryPart.Position)
+                XPress("E")
+                return
+            end
+        end
+    else
+        local mob = FindEnemyByName("Forest Pirate")
+        if mob then
+            KillMobLoop(mob)
+        else
+            XTravel(Vector3.new(-13206.4521, 425.8920, -7964.5537))
+        end
+    end
+end, 0.8)
+
+VolcanoTab:AddToggle({
+    Name = "Auto Drago (V3) - Sea Events",
+    Description = "Sails out and farms Terror Sharks / sea events",
+    Default = false,
+    Callback = function(Value)
+        _G.XDragoV3 = Value
+        if Value then
+            _G.XSeaFarm = true
+            _G.XTerrorShark = true
+            XStart("XSeaFarm", 0.8, XSeaFarmTick)
+            XStart("XSeaTick", 0.3, XSeaTick)
+        else
+            _G.XSeaFarm = false
+            _G.XTerrorShark = false
+            XStop("XSeaFarm")
+            XStop("XSeaTick")
+        end
+    end
+})
+
+XToggle(VolcanoTab, "Auto Relic Drago Trial [Beta]", "XDragoRelic", function()
+    local map = Workspace:FindFirstChild("Map")
+    local trial = map and map:FindFirstChild("DracoTrial")
+    if trial then
+        pcall(function()
+            local remote = Remotes:FindFirstChild("DracoTrial")
+            if remote then remote:InvokeServer() end
+        end)
+        local spots = {
+            Vector3.new(-39934.9766, 10685.3594, 22999.3438),
+            Vector3.new(-40511.2539, 9376.4014, 23458.3789),
+            Vector3.new(-39914.6563, 10685.3848, 23000.1777),
+            Vector3.new(-40045.8320, 9376.3984, 22791.2871),
+            Vector3.new(-39908.5, 10685.4053, 22990.0430),
+            Vector3.new(-39609.5, 9376.4004, 23472.9434),
+        }
+        for _, p in ipairs(spots) do
+            if not _G.XDragoRelic then return end
+            XTravel(p)
+            task.wait(0.6)
+        end
+    else
+        local island = XPrehistoricIsland()
+        local teleport = island and island:FindFirstChild("TrialTeleport")
+        if teleport then XTravel(teleport.Position) end
+    end
+end, 1.5)
+
+XToggle(VolcanoTab, "Auto Train Drago V4", "XTrainDrago", function()
+    local char = GetCharacter()
+    local energy = char and char:FindFirstChild("RaceEnergy")
+    local transformed = char and char:FindFirstChild("RaceTransformed")
+    if energy and energy.Value == 1 then
+        XPress("Y")
+        pcall(function() CommF:InvokeServer("UpgradeRace", "Buy", 2) end)
+        XTravel(Vector3.new(4620.6157, 1002.2955, 399.0869))
+    elseif transformed and transformed.Value == false then
+        local mob = XFindAny({"Venomous Assailant", "Hydra Enforcer"})
+        if mob then
+            KillMobLoop(mob)
+        else
+            XTravel(Vector3.new(4620.6157, 1002.2955, 399.0869))
+        end
+    end
+end, 0.6)
+
+XToggle(VolcanoTab, "Tween to Drago Trials (Inside Volcano)", "XTpDrago", function()
+    local island = XPrehistoricIsland()
+    local teleport = island and island:FindFirstChild("TrialTeleport")
+    if teleport then XTravel(teleport.Position) end
+end, 1)
+
+XToggle(VolcanoTab, "Swap Drago Race (Buy)", "XBuyDrago", function()
+    XTravel(Vector3.new(5814.4272, 1208.3268, 884.5786))
+    XDragonQuest("DragonRace")
+end, 2)
+
+XToggle(VolcanoTab, "Upgrade Dragon Talon With Uzoth", "XDTUzoth", function()
+    XTravel(Vector3.new(5661.8901, 1211.3191, 864.8367))
+    local remote = XNetRemote("RF/InteractDragonQuest")
+    if remote then
+        pcall(function() remote:InvokeServer({NPC = "Uzoth", Command = "Upgrade"}) end)
+    end
+end, 2)
+
+VolcanoTab:AddSection("Dojo Quest")
+
+XButton(VolcanoTab, "Teleport To Dragon Dojo", function()
+    pcall(function() CommF:InvokeServer("requestEntrance", Vector3.new(5661.5322, 1013.0908, -334.9650)) end)
+    XTravel(Vector3.new(5814.4272, 1208.3268, 884.5786))
+end)
+
+local function XDragonHunterTick()
+    local remote = XNetRemote("RF/DragonHunter")
+    if not remote then return end
+
+    local ok, result = pcall(function() return remote:InvokeServer({Context = "Check"}) end)
+    if ok and result and result.Text then
+        if string.find(result.Text, "Defeat") then
+            local mobName
+            if string.find(result.Text, "Hydra Enforcer") then
+                mobName = "Hydra Enforcer"
+            elseif string.find(result.Text, "Venomous Assailant") then
+                mobName = "Venomous Assailant"
+            end
+            if mobName then
+                local mob = FindEnemyByName(mobName)
+                if mob then
+                    KillMobLoop(mob)
+                else
+                    local pos = (mobName == "Hydra Enforcer")
+                        and Vector3.new(4620.6157, 1002.2955, 399.0869)
+                        or Vector3.new(4674.9268, 1134.8265, 996.3088)
+                    XTravel(pos)
+                end
+                return
+            end
+        elseif string.find(result.Text, "Destroy") then
+            local map = Workspace:FindFirstChild("Map")
+            local waterfall = map and map:FindFirstChild("Waterfall")
+            local islandModel = waterfall and waterfall:FindFirstChild("IslandModel")
+            local bamboo = islandModel and islandModel:FindFirstChild("Meshes/bambootree", true)
+            if bamboo then
+                XTravel(bamboo.Position + Vector3.new(4, 0, 0))
+                pcall(function() AttackTarget(bamboo) end)
+                return
+            end
+        end
+    end
+    XTravel(Vector3.new(5813, 1208, 884))
+end
+
+XToggle(VolcanoTab, "Auto Dojo Trainer (Complete Quests)", "XDojoTrain", function()
+    XTravel(Vector3.new(5814.4272, 1208.3268, 884.5786))
+    XDragonQuest("Start")
+end, 1.5)
+
+XToggle(VolcanoTab, "Auto Dragon Hunter (Hydra/Venomous)", "XDragonHunter", XDragonHunterTick, 0.8)
+
+--========================================================--
+--  Travel & World
+--========================================================--
+local TravelTab = Window:MakeTab({"Travel & World", "globe"})
+
+TravelTab:AddSection("Worlds")
+
+XButton(TravelTab, "Teleport Sea 1", function()
+    pcall(function() CommF:InvokeServer("TravelMain") end)
+end)
+
+XButton(TravelTab, "Teleport Sea 2", function()
+    pcall(function() CommF:InvokeServer("TravelDressrosa") end)
+end)
+
+XButton(TravelTab, "Teleport Sea 3", function()
+    pcall(function() CommF:InvokeServer("TravelZou") end)
+end)
+
+TravelTab:AddSection("Islands")
+
+local XIslandOptions = {}
+do
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = origin and origin:FindFirstChild("Locations")
+    if locs then
+        for _, loc in ipairs(locs:GetChildren()) do
+            table.insert(XIslandOptions, loc.Name)
+        end
+    end
+end
+if #XIslandOptions == 0 then XIslandOptions = {"No islands loaded"} end
+
+TravelTab:AddDropdown({
+    Name = "Select Travelling",
+    Options = XIslandOptions,
+    Default = XIslandOptions[1],
+    Callback = function(Value)
+        _G.XIsland = Value
+    end
+})
+
+XToggle(TravelTab, "Auto Travel", "XAutoTravel", function()
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = origin and origin:FindFirstChild("Locations")
+    local island = locs and _G.XIsland and locs:FindFirstChild(_G.XIsland)
+    local pos = XLocPos(island)
+    if pos then
+        XTravel(pos + Vector3.new(0, 5, 0))
+    end
+end, 0.6)
+
+TravelTab:AddSection("Portals")
+
+local XPortalOptions
+if GetWorld() == 1 then
+    XPortalOptions = {"Sky", "UnderWater"}
+elseif GetWorld() == 2 then
+    XPortalOptions = {"SwanRoom", "Cursed Ship"}
+else
+    XPortalOptions = {
+        "Castle On The Sea", "Mansion Cafe", "Hydra Teleport",
+        "Canvendish Room", "Temple of Time",
+    }
+end
+
+TravelTab:AddDropdown({
+    Name = "Select Portal",
+    Options = XPortalOptions,
+    Default = XPortalOptions[1],
+    Callback = function(Value)
+        _G.XPortal = Value
+    end
+})
+
+local XPortalPositions = {
+    Sky = Vector3.new(-7894, 5547, -380),
+    UnderWater = Vector3.new(61163, 11, 1819),
+    SwanRoom = Vector3.new(2285, 15, 905),
+    ["Cursed Ship"] = Vector3.new(923, 126, 32852),
+    ["Castle On The Sea"] = Vector3.new(-5097.9316, 316.4470, -3142.6660),
+    ["Mansion Cafe"] = Vector3.new(-12471.1699, 374.9402, -7551.6777),
+    ["Hydra Teleport"] = Vector3.new(5643.4526, 1013.0858, -340.5103),
+    ["Canvendish Room"] = Vector3.new(5314.5464, 22.5622, -127.0676),
+    ["Temple of Time"] = Vector3.new(28310.0234, 14895.1123, 109.4567),
+}
+
+XButton(TravelTab, "requestEntrance", function()
+    local pos = XPortalPositions[_G.XPortal or ""]
+    if pos then
+        pcall(function() CommF:InvokeServer("requestEntrance", pos) end)
+        XTravel(pos)
+    else
+        XNotify("Portal", "Pick a portal first.")
+    end
+end)
+
+TravelTab:AddSection("NPCs")
+
+local XNpcOptions = {}
+do
+    local npcs = ReplicatedStorage:FindFirstChild("NPCs")
+    if npcs then
+        for _, npc in ipairs(npcs:GetChildren()) do
+            table.insert(XNpcOptions, npc.Name)
+        end
+    end
+end
+if #XNpcOptions == 0 then XNpcOptions = {"No NPCs loaded"} end
+
+TravelTab:AddDropdown({
+    Name = "Select NPCs",
+    Options = XNpcOptions,
+    Default = XNpcOptions[1],
+    Callback = function(Value)
+        _G.XSelectedNpc = Value
+    end
+})
+
+XToggle(TravelTab, "Auto Tween to NPCs", "XTPNpc", function()
+    local npcs = ReplicatedStorage:FindFirstChild("NPCs")
+    if not npcs or not _G.XSelectedNpc then return end
+    local npc = npcs:FindFirstChild(_G.XSelectedNpc)
+    local hrp = npc and npc:FindFirstChild("HumanoidRootPart")
+    if hrp then XTravel(hrp.Position) end
+end, 0.5)
+
+--========================================================--
+--  PvP & Player
+--========================================================--
+local PvpTab = Window:MakeTab({"PvP & Player", "crosshairs"})
+
+PvpTab:AddSection("Players")
+
+local function XPlayerNames()
+    local list = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            table.insert(list, plr.Name)
+        end
+    end
+    if #list == 0 then list = {"No other players"} end
+    return list
+end
+
+local XPlayerDropdown
+XPlayerDropdown = PvpTab:AddDropdown({
+    Name = "Select Players",
+    Options = XPlayerNames(),
+    Default = XPlayerNames()[1],
+    Callback = function(Value)
+        _G.XSelectedPlayer = Value
+    end
+})
+
+XButton(PvpTab, "Refresh Player List", function()
+    pcall(function()
+        XPlayerDropdown:Refresh(XPlayerNames(), true)
+    end)
+end)
+
+local function XNearestPlayer(maxDist)
+    local hrp = XHRP()
+    if not hrp then return nil end
+    local best, bestDist = nil, maxDist or 1000
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            local root = plr.Character:FindFirstChild("HumanoidRootPart")
+            if hum and root and hum.Health > 0 then
+                local skip = false
+                if _G.XIgnoreTeams and plr.Team == LocalPlayer.Team then
+                    skip = true
+                end
+                if not skip then
+                    local d = (root.Position - hrp.Position).Magnitude
+                    if d < bestDist then
+                        best, bestDist = root, d
+                    end
+                end
+            end
+        end
+    end
+    return best, bestDist
+end
+
+XToggle(PvpTab, "Teleport to Player", "XTPPlayer", function()
+    if not _G.XSelectedPlayer then return end
+    local plr = Players:FindFirstChild(_G.XSelectedPlayer)
+    local root = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    if root then XTravel(root.Position) end
+end, 0.3)
+
+XToggle(PvpTab, "Spectate Choose Players", "XSpectate", function()
+    local plr = _G.XSelectedPlayer and Players:FindFirstChild(_G.XSelectedPlayer)
+    local hum = plr and plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+    local camera = Workspace.CurrentCamera
+    if camera and hum then
+        camera.CameraSubject = hum
+    end
+end, 0.5)
+
+PvpTab:AddSection("Aimbot")
+
+XToggle(PvpTab, "Aimbot Cam Lock", "XAimCam", function()
+    local camera = Workspace.CurrentCamera
+    local root = XNearestPlayer(1000)
+    if camera and root then
+        camera.CFrame = CFrame.new(camera.CFrame.Position, root.Position)
+    end
+end, 0.05)
+
+XToggle(PvpTab, "Aimbot Skills", "XAimbotSkills", function()
+    local root = XNearestPlayer(250)
+    if not root then return end
+    local char = root.Parent
+    if char then
+        AttackTarget(char)
+        if _G.XSeaSkills then XSeaUseSkills(char) end
+    end
+end, 0.15)
+
+PvpTab:AddSection("Speed / Jump")
+
+PvpTab:AddTextBox({
+    Title = "WalkSpeed Value",
+    Default = "30",
+    PlaceholderText = "30",
+    Callback = function(Value)
+        local num = tonumber(Value)
+        if num and num > 0 then _G.XWalkSpeedValue = num end
+    end
+})
+
+XToggle(PvpTab, "Set WalkSpeed", "XWalkSpeed", function()
+    local hum = GetHumanoid()
+    if hum then hum.WalkSpeed = tonumber(_G.XWalkSpeedValue) or 30 end
+end, 0.1)
+
+PvpTab:AddTextBox({
+    Title = "JumpPower Value",
+    Default = "50",
+    PlaceholderText = "50",
+    Callback = function(Value)
+        local num = tonumber(Value)
+        if num and num > 0 then _G.XJumpPowerValue = num end
+    end
+})
+
+XToggle(PvpTab, "Set JumpPower", "XJumpPower", function()
+    local hum = GetHumanoid()
+    if hum then hum.JumpPower = tonumber(_G.XJumpPowerValue) or 50 end
+end, 0.1)
+
+PvpTab:AddSection("LocalPlayer Settings / Misc")
+
+XToggle(PvpTab, "Instance Mink V3 [INF]", "XInfMinkAbility", function()
+    local char = GetCharacter()
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if hrp and not hrp:FindFirstChild("Agility") then
+        local fx = ReplicatedStorage:FindFirstChild("FX")
+        local agility = fx and fx:FindFirstChild("Agility")
+        if agility then
+            local clone = agility:Clone()
+            clone.Name = "Agility"
+            clone.Parent = hrp
+        end
+    end
+end, 0.2)
+
+XToggle(PvpTab, "Instance Energy [INF]", "XInfEnergyAbility", function()
+    local char = GetCharacter()
+    local energy = char and char:FindFirstChild("Energy")
+    if energy then energy.Value = 1000000 end
+end, 0.5)
+
+XToggle(PvpTab, "Instance Soru [INF]", "XInfSoruAbility", function()
+    local char = GetCharacter()
+    if not char then return end
+    for _, tool in ipairs(char:GetChildren()) do
+        if tool.Name == "Soru" then
+            pcall(function() tool:SetAttribute("LastUse", 0) end)
+        end
+    end
+end, 0.05)
+
+XToggle(PvpTab, "Instance Observation Range [INF]", "XInfObsAbility", function()
+    local vis = LocalPlayer:FindFirstChild("VisionRadius")
+    if vis then vis.Value = math.huge end
+end, 0.5)
+
+PvpTab:AddSection("Combat Settings")
+
+XToggle(PvpTab, "Ignore Same Teams", "XIgnoreTeams", function() end, 1)
+
+XToggle(PvpTab, "Accept Allies", "XAcceptAllies", function()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            pcall(function() CommF:InvokeServer("AcceptAlly", plr.Name) end)
+        end
+    end
+end, 1)
+
+-- Fly
+local XUIS = game:GetService("UserInputService")
+local XFlyConn, XFlyBV, XFlyBG
+local XFlyKeys = {w = false, a = false, s = false, d = false, space = false, shift = false}
+
+local function XStopFly()
+    if XFlyConn then
+        pcall(function() XFlyConn:Disconnect() end)
+        XFlyConn = nil
+    end
+    if XFlyBV then pcall(function() XFlyBV:Destroy() end) XFlyBV = nil end
+    if XFlyBG then pcall(function() XFlyBG:Destroy() end) XFlyBG = nil end
+    local hum = GetHumanoid()
+    if hum then hum.PlatformStand = false end
+end
+
+local function XStartFly()
+    if XFlyConn then return end
+    local char = GetCharacter()
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+
+    hum.PlatformStand = true
+    local bg = Instance.new("BodyGyro")
+    bg.P = 9e4
+    bg.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+    bg.CFrame = hrp.CFrame
+    bg.Parent = hrp
+
+    local bv = Instance.new("BodyVelocity")
+    bv.Velocity = Vector3.zero
+    bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+    bv.Parent = hrp
+
+    XFlyBG, XFlyBV = bg, bv
+    XFlyConn = RunService.RenderStepped:Connect(function()
+        local camera = Workspace.CurrentCamera
+        if not camera then return end
+        local move = Vector3.zero
+        if XFlyKeys.w then move = move + camera.CFrame.LookVector end
+        if XFlyKeys.s then move = move - camera.CFrame.LookVector end
+        if XFlyKeys.a then move = move - camera.CFrame.RightVector end
+        if XFlyKeys.d then move = move + camera.CFrame.RightVector end
+        if XFlyKeys.space then move = move + Vector3.new(0, 1, 0) end
+        if XFlyKeys.shift then move = move - Vector3.new(0, 1, 0) end
+        bv.Velocity = move * (tonumber(_G.XFlySpeed) or 60)
+        bg.CFrame = camera.CFrame
+    end)
+end
+
+XUIS.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    local key = input.KeyCode
+    if key == Enum.KeyCode.W then XFlyKeys.w = true
+    elseif key == Enum.KeyCode.A then XFlyKeys.a = true
+    elseif key == Enum.KeyCode.S then XFlyKeys.s = true
+    elseif key == Enum.KeyCode.D then XFlyKeys.d = true
+    elseif key == Enum.KeyCode.Space then XFlyKeys.space = true
+    elseif key == Enum.KeyCode.LeftShift then XFlyKeys.shift = true end
+end)
+
+XUIS.InputEnded:Connect(function(input)
+    local key = input.KeyCode
+    if key == Enum.KeyCode.W then XFlyKeys.w = false
+    elseif key == Enum.KeyCode.A then XFlyKeys.a = false
+    elseif key == Enum.KeyCode.S then XFlyKeys.s = false
+    elseif key == Enum.KeyCode.D then XFlyKeys.d = false
+    elseif key == Enum.KeyCode.Space then XFlyKeys.space = false
+    elseif key == Enum.KeyCode.LeftShift then XFlyKeys.shift = false end
+end)
+
+PvpTab:AddToggle({
+    Name = "Fly",
+    Description = "WASD to move, Space up, Shift down",
+    Default = false,
+    Callback = function(Value)
+        _G.XFly = Value
+        if Value then XStartFly() else XStopFly() end
+    end
+})
+
+PvpTab:AddSlider({
+    Name = "Fly Speed",
+    Default = 60,
+    Min = 10,
+    Max = 400,
+    Callback = function(Value)
+        _G.XFlySpeed = Value
+    end
+})
+
+XToggle(PvpTab, "Dodge No Cooldown", "XDodgeNoCool", function()
+    LocalPlayer:SetAttribute("DodgeCooldown", 0)
+    local char = GetCharacter()
+    if char then char:SetAttribute("DodgeCooldown", 0) end
+end, 0.2)
+
+XToggle(PvpTab, "Infinity Geppo", "XInfGeppo", function()
+    local hum = GetHumanoid()
+    if hum and hum:GetState() == Enum.HumanoidStateType.Freefall then
+        XPress("Space")
+    end
+end, 0.1)
+
+XToggle(PvpTab, "Auto PvP Turn On", "XAutoPvP", function()
+    pcall(function() CommF:InvokeServer("PvP", true) end)
+end, 5)
+
+XToggle(PvpTab, "Auto Teleport To Saved Position", "XAutoSaved", function()
+    if _G.XSavedPosition then
+        XTravel(_G.XSavedPosition)
+    end
+end, 1)
+
+XButton(PvpTab, "Save Current Position", function()
+    local hrp = XHRP()
+    if hrp then
+        _G.XSavedPosition = hrp.Position
+        XNotify("Position", "Saved current position")
+    end
+end)
+
+--========================================================--
+--  Server & GUI
+--========================================================--
+local ServerTab = Window:MakeTab({"Server & GUI", "server"})
+
+ServerTab:AddSection("Server Functions")
+
+XButton(ServerTab, "Redeem All Codes", function()
+    local redeem = Remotes:FindFirstChild("Redeem")
+    if not redeem then
+        XNotify("Codes", "Redeem remote not found.")
+        return
+    end
+    local codes = {
+        "LIGHTNINGABUSE", "1LOSTADMIN", "ADMINFIGHT", "GIFTING_HOURS",
+        "NOMOREHACK", "BANEXPLOIT", "WildDares", "BossBuild",
+        "GetPranked", "EARN_FRUITS", "SUB2GAMERROBOT_RESET1", "KITT_RESET",
+        "Bignews", "CHANDLER", "Fudd10", "fudd10_v2", "Sub2UncleKizaru",
+        "FIGHT4FRUIT", "kittgaming", "TRIPLEABUSE", "Sub2CaptainMaui",
+        "Sub2Fer999", "Enyu_is_Pro", "Magicbus", "JCWK", "Starcodeheo",
+        "Bluxxy", "SUB2GAMERROBOT_EXP1", "Sub2NoobMaster123", "Sub2Daigrock",
+        "Axiore", "TantaiGaming", "StrawHatMaine", "Sub2OfficialNoobie",
+        "TheGreatAce", "JULYUPDATE_RESET", "ADMINHACKED", "SEATROLLING",
+        "24NOADMIN", "ADMIN_TROLL", "NEWTROLL", "SECRET_ADMIN",
+        "staffbattle", "NOEXPLOIT", "NOOB2ADMIN", "CODESLIDE",
+        "fruitconcepts", "krazydares"
+    }
+    task.spawn(function()
+        for _, code in ipairs(codes) do
+            pcall(function()
+                if redeem.InvokeServer then
+                    redeem:InvokeServer(code)
+                else
+                    redeem:FireServer(code)
+                end
+            end)
+            task.wait(0.15)
+        end
+        XNotify("Codes", "Tried all codes.")
+    end)
+end, "Attempts every known working code")
+
+ServerTab:AddSection("Player GUI")
+
+XButton(ServerTab, "Open Awakenings Expert", function()
+    pcall(function()
+        LocalPlayer.PlayerGui.Main.AwakeningToggler.Visible = true
+    end)
+end)
+
+XButton(ServerTab, "Open Title Selection", function()
+    pcall(function()
+        CommF:InvokeServer("getTitles", true)
+        LocalPlayer.PlayerGui.Main.Titles.Visible = true
+    end)
+end)
+
+ServerTab:AddToggle({
+    Name = "Disable Chat GUI",
+    Default = false,
+    Callback = function(Value)
+        pcall(function()
+            game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.Chat, not Value)
+        end)
+    end
+})
+
+ServerTab:AddToggle({
+    Name = "Disable Leaderboard GUI",
+    Default = false,
+    Callback = function(Value)
+        pcall(function()
+            game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, not Value)
+        end)
+    end
+})
+
+ServerTab:AddSection("Haki")
+
+local XHakiStages = {"Stage 0", "Stage 1", "Stage 2", "Stage 3", "Stage 4", "Stage 5"}
+
+ServerTab:AddDropdown({
+    Name = "Select Haki Stage",
+    Options = XHakiStages,
+    Default = "Stage 0",
+    Callback = function(Value)
+        _G.XHakiStage = tonumber(string.match(tostring(Value), "%d+")) or 0
+    end
+})
+
+XButton(ServerTab, "Apply Haki Stage", function()
+    pcall(function() CommF:InvokeServer("ChangeBusoStage", _G.XHakiStage or 0) end)
+    XNotify("Haki", "Applied stage " .. tostring(_G.XHakiStage or 0))
+end)
+
+ServerTab:AddSection("Graphics")
+
+ServerTab:AddToggle({
+    Name = "Full Bright",
+    Default = false,
+    Callback = function(Value)
+        pcall(function()
+            local lighting = game:GetService("Lighting")
+            local c = Value and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
+            lighting.Ambient = c
+            lighting.ColorShift_Bottom = c
+            lighting.ColorShift_Top = c
+        end)
+    end
+})
+
+ServerTab:AddDropdown({
+    Name = "Select Time",
+    Options = {"Day", "Night"},
+    Default = "Day",
+    Callback = function(Value)
+        _G.XSelectTime = Value
+    end
+})
+
+XToggle(ServerTab, "Auto Set Time", "XAutoTime", function()
+    pcall(function()
+        local lighting = game:GetService("Lighting")
+        lighting.ClockTime = (_G.XSelectTime == "Night") and 0 or 12
+    end)
+end, 1)
+
+ServerTab:AddSection("Boats")
+
+XButton(ServerTab, "Increase Boat Speed (Client)", function()
+    local boats = Workspace:FindFirstChild("Boats")
+    if not boats then
+        XNotify("Boats", "No boats found.")
+        return
+    end
+    for _, seat in ipairs(boats:GetDescendants()) do
+        if seat:IsA("VehicleSeat") then
+            pcall(function()
+                seat.MaxSpeed = 350
+                seat.Torque = 0.2
+                seat.TurnSpeed = 5
+            end)
+        end
+    end
+    XNotify("Boats", "Boat speed increased.")
+end)
+
+XToggle(ServerTab, "Unlock All Portals (WIP)", "XPortalUnlock", function()
+    if GetWorld() ~= 3 then return end
+    local hrp = XHRP()
+    if not hrp then return end
+    local a = Vector3.new(-5097.93, 316.44, -3142.66)
+    local b = Vector3.new(-12471.16, 374.94, -7551.67)
+    if (hrp.Position - a).Magnitude < 8 then
+        pcall(function() CommF:InvokeServer("requestEntrance", b) end)
+    elseif (hrp.Position - b).Magnitude < 8 then
+        pcall(function() CommF:InvokeServer("requestEntrance", Vector3.new(-5072.08, 314.54, -3151.10)) end)
+    end
+end, 3)
+
+print("[Extras] Extra tabs loaded.")
+end
+
+LoadExtras()
