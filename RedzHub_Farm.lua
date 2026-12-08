@@ -1,6 +1,6 @@
 --========================================================--
---  Redz Hub | Blox Fruits | Farm (patched)
---  Kept the original Redz Hub UI / function layout.
+--  Violet Hub | Blox Fruits | Farm
+--  Built on the Redz Hub UI / function layout.
 --  Fixed quest ids, full Sea 1 / Sea 2 / Sea 3 auto-level grind
 --  (path is picked from the sea you are in), per-sea boss lists,
 --  smooth noclip travel, boss fallback + workspace hunting.
@@ -35,6 +35,12 @@ if _G.__RedzIdleConn then
     pcall(function() _G.__RedzIdleConn:Disconnect() end)
     _G.__RedzIdleConn = nil
 end
+for _, key in ipairs({ "__VioletParticleConn", "__VioletInputConn", "__VioletParallaxConn" }) do
+    if _G[key] then
+        pcall(function() _G[key]:Disconnect() end)
+        _G[key] = nil
+    end
+end
 
 local function DestroyOldUI()
     local players = game:GetService("Players")
@@ -48,7 +54,9 @@ local function DestroyOldUI()
     for _, parent in ipairs(containers) do
         pcall(function()
             for _, gui in ipairs(parent:GetChildren()) do
-                if gui.Name == "redz Library V5" then
+                if gui.Name == "redz Library V5"
+                    or gui.Name == "VioletHubLoader"
+                    or gui.Name == "VioletHubToggle" then
                     gui:Destroy()
                 end
             end
@@ -87,12 +95,80 @@ _G.AttackDelay = _G.AttackDelay or 0.1
 _G.NoclipWhileTraveling = _G.NoclipWhileTraveling ~= false
 
 --========================================================--
+--  Violet Hub configuration / branding
+--========================================================--
+_G.VioletHub = _G.VioletHub or {}
+_G.VioletHub.Name = "Violet Hub"
+_G.VioletHub.SubTitle = "Blox Fruits"
+_G.VioletHub.SaveFolder = "VioletHub"
+_G.VioletHub.Theme = "Purple"
+
+-- Optional exact-artwork hooks.
+--   1. Upload violet_hub_icon.png to Roblox and use _G.VioletIconId.
+--   2. Or copy the file into your executor's workspace folder and set
+--      _G.VioletIconFile = "violet_hub_icon.png" (requires getcustomasset).
+-- When neither is set, a matching V badge is drawn with UI elements.
+_G.VioletIconId = _G.VioletIconId or nil
+_G.VioletIconFile = _G.VioletIconFile or nil
+
+-- Same idea for a true high-resolution wallpaper:
+--   _G.VioletBackgroundFile = "violet_wallpaper.png"
+--   (also requires getcustomasset) or use _G.VioletBackgroundId.
+_G.VioletBackgroundFile = _G.VioletBackgroundFile or nil
+
+local function VioletLocalAsset(file)
+    if type(file) ~= "string" or file == "" then return nil end
+    local ok, getter = pcall(function() return getcustomasset end)
+    if not ok or type(getter) ~= "function" then return nil end
+    local ok2, asset = pcall(getter, file)
+    if ok2 and type(asset) == "string" and asset ~= "" then
+        return asset
+    end
+    return nil
+end
+
+-- Anime-girl wallpaper shown behind the menu.
+-- These are public Roblox decals. They are requested through rbxthumb so
+-- they render inside an ImageLabel even though they are Decal assets.
+-- For a true 4K look, upload your own wallpaper and set
+-- _G.VioletBackgroundId = "rbxassetid://YOUR_IMAGE_ID" before running.
+if type(_G.VioletBackgrounds) ~= "table" or _G.VioletBackgroundsVersion ~= 3 then
+    _G.VioletBackgrounds = {
+        -- Direct Image asset behind the "purple aesthetic anime girl" decal
+        -- (8652665149). Using the image id avoids decal-id cropping and
+        -- renders at the asset's native resolution.
+        "rbxassetid://8652665146",
+        8652665149, -- decal fallback (same artwork)
+    }
+    _G.VioletBackgroundsVersion = 3
+end
+_G.VioletBackgroundId = _G.VioletBackgroundId or _G.VioletBackgrounds[1]
+
+local function VioletAssetUri(value)
+    if type(value) == "number" then
+        return ("rbxthumb://type=Asset&id=%d&w=420&h=420"):format(value)
+    end
+    if type(value) ~= "string" or value == "" then
+        return nil
+    end
+    if value:match("^rbx") or value:match("^https?://") then
+        return value
+    end
+    if value:match("^%d+$") then
+        return ("rbxthumb://type=Asset&id=%s&w=420&h=420"):format(value)
+    end
+    return value
+end
+_G.VioletAccent = _G.VioletAccent or Color3.fromRGB(154, 92, 255)
+_G.VioletAccent2 = _G.VioletAccent2 or Color3.fromRGB(112, 36, 230)
+
+--========================================================--
 --  UI library (cached so re-running the script does not
 --  re-download it, which can freeze the client).
 --========================================================--
-print("[RedzHub] Loading UI...")
+print("[VioletHub] Loading UI...")
 local RedzLibURL = "https://raw.githubusercontent.com/PlockScripts/Library-ui/refs/heads/main/Redzhubui"
-local LibCacheFile = "RedzHub_LibV5.lua"
+local LibCacheFile = "VioletHub_LibV5.lua"
 
 local function ReadLibCache()
     if type(readfile) ~= "function" then return nil end
@@ -120,20 +196,794 @@ end
 if type(libSource) ~= "string" or #libSource < 1000 then
     local okGet, fetched = pcall(function() return game:HttpGet(RedzLibURL) end)
     if not okGet or type(fetched) ~= "string" or #fetched < 1000 then
-        error("[RedzHub] Could not load the Redz UI library: " .. tostring(fetched))
+        error("[VioletHub] Could not load the UI library: " .. tostring(fetched))
     end
     libSource = fetched
     WriteLibCache(libSource)
 end
 _G.__RedzLibV5Source = libSource
+-- The upstream library has a small typo ("Comnection") in SetTheme.
+-- Patch it before loading so we can switch to the purple theme safely.
+libSource = libSource:gsub("Comnection", "Connection")
+-- Route the library's own close button through our smooth hide animation
+-- instead of instantly deleting the ScreenGui.
+libSource = libSource:gsub(
+    "ScreenGui:Destroy%(%)",
+    "(function() if _G.__VioletHideUI then _G.__VioletHideUI() else ScreenGui:Destroy() end end)()"
+)
 local redzlib = loadstring(libSource)()
-print("[RedzHub] UI library ready.")
+pcall(function() redzlib:SetTheme(_G.VioletHub.Theme) end)
+print("[VioletHub] UI library ready.")
+
+--========================================================--
+--  Violet Hub loading screen
+--  Created before the menu is built so the player never sees
+--  a half-finished UI. TweenService keeps animating even while
+--  the (synchronous) feature build is running.
+--========================================================--
+local VioletLoaderGui, VioletLoaderParts
+local VioletLoadingDone = false
+
+local function VioletCreateLoader()
+    local TS = game:GetService("TweenService")
+    local PlayersService = game:GetService("Players")
+    local Core = game:GetService("CoreGui")
+    local parent = Core
+    if not pcall(function() return Core.Parent end) then
+        parent = PlayersService.LocalPlayer:WaitForChild("PlayerGui")
+    end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "VioletHubLoader"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 1000000
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    local parentOk = pcall(function() gui.Parent = parent end)
+    if not parentOk then
+        local plr = PlayersService.LocalPlayer
+        gui.Parent = plr and plr:FindFirstChild("PlayerGui")
+    end
+
+    local backdrop = Instance.new("Frame")
+    backdrop.Name = "Backdrop"
+    backdrop.Size = UDim2.fromScale(1, 1)
+    backdrop.BackgroundColor3 = Color3.fromRGB(9, 5, 16)
+    backdrop.BorderSizePixel = 0
+    backdrop.Parent = gui
+
+    local backdropGrad = Instance.new("UIGradient")
+    backdropGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 7, 36)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(46, 16, 82)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(9, 5, 16)),
+    })
+    backdropGrad.Parent = backdrop
+    TS:Create(backdropGrad, TweenInfo.new(7, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), {
+        Rotation = 360,
+    }):Play()
+
+    local glow = Instance.new("Frame")
+    glow.Name = "Glow"
+    glow.Size = UDim2.fromOffset(420, 420)
+    glow.Position = UDim2.fromScale(0.5, 0.5)
+    glow.AnchorPoint = Vector2.new(0.5, 0.5)
+    glow.BackgroundColor3 = _G.VioletAccent
+    glow.BackgroundTransparency = 0.86
+    glow.BorderSizePixel = 0
+    glow.Parent = gui
+    local glowCorner = Instance.new("UICorner")
+    glowCorner.CornerRadius = UDim.new(1, 0)
+    glowCorner.Parent = glow
+    TS:Create(glow, TweenInfo.new(2.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+        Size = UDim2.fromOffset(540, 540),
+        BackgroundTransparency = 0.72,
+    }):Play()
+
+    local logo = Instance.new("Frame")
+    logo.Name = "Logo"
+    logo.Size = UDim2.fromOffset(98, 98)
+    logo.Position = UDim2.fromScale(0.5, 0.40)
+    logo.AnchorPoint = Vector2.new(0.5, 0.5)
+    logo.BackgroundColor3 = _G.VioletAccent
+    logo.BorderSizePixel = 0
+    logo.Parent = gui
+    local logoCorner = Instance.new("UICorner")
+    logoCorner.CornerRadius = UDim.new(0, 23)
+    logoCorner.Parent = logo
+    local logoGrad = Instance.new("UIGradient")
+    logoGrad.Rotation = 90
+    logoGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(184, 136, 255)),
+        ColorSequenceKeypoint.new(1, _G.VioletAccent2),
+    })
+    logoGrad.Parent = logo
+    local logoStroke = Instance.new("UIStroke")
+    logoStroke.Color = Color3.fromRGB(214, 188, 255)
+    logoStroke.Transparency = 0.55
+    logoStroke.Thickness = 1.5
+    logoStroke.Parent = logo
+    local logoScale = Instance.new("UIScale")
+    logoScale.Parent = logo
+    TS:Create(logoScale, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+        Scale = 1.08,
+    }):Play()
+    local v = Instance.new("TextLabel")
+    v.Size = UDim2.fromScale(1, 1)
+    v.BackgroundTransparency = 1
+    v.Text = "V"
+    v.TextColor3 = Color3.fromRGB(255, 255, 255)
+    v.Font = Enum.Font.GothamBlack
+    v.TextSize = 60
+    v.Parent = logo
+
+    local title = Instance.new("TextLabel")
+    title.Name = "Title"
+    title.Size = UDim2.new(1, 0, 0, 42)
+    title.Position = UDim2.fromScale(0, 0.545)
+    title.BackgroundTransparency = 1
+    title.Text = "VIOLET HUB"
+    title.Font = Enum.Font.GothamBlack
+    title.TextSize = 30
+    title.TextColor3 = Color3.fromRGB(246, 240, 255)
+    title.Parent = gui
+    local titleGrad = Instance.new("UIGradient")
+    titleGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(205, 176, 255)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(176, 128, 255)),
+    })
+    titleGrad.Parent = title
+
+    local sub = Instance.new("TextLabel")
+    sub.Name = "Sub"
+    sub.Size = UDim2.new(1, 0, 0, 20)
+    sub.Position = UDim2.fromScale(0, 0.615)
+    sub.BackgroundTransparency = 1
+    sub.Text = "Loading your experience..."
+    sub.Font = Enum.Font.GothamMedium
+    sub.TextSize = 12
+    sub.TextColor3 = Color3.fromRGB(192, 172, 222)
+    sub.Parent = gui
+
+    local barBg = Instance.new("Frame")
+    barBg.Name = "Bar"
+    barBg.Size = UDim2.fromOffset(250, 6)
+    barBg.Position = UDim2.fromScale(0.5, 0.695)
+    barBg.AnchorPoint = Vector2.new(0.5, 0.5)
+    barBg.BackgroundColor3 = Color3.fromRGB(42, 25, 64)
+    barBg.BorderSizePixel = 0
+    barBg.Parent = gui
+    local barCorner = Instance.new("UICorner")
+    barCorner.CornerRadius = UDim.new(1, 0)
+    barCorner.Parent = barBg
+
+    local fill = Instance.new("Frame")
+    fill.Name = "Fill"
+    fill.Size = UDim2.fromScale(0, 1)
+    fill.BackgroundColor3 = _G.VioletAccent
+    fill.BorderSizePixel = 0
+    fill.Parent = barBg
+    local fillCorner = Instance.new("UICorner")
+    fillCorner.CornerRadius = UDim.new(1, 0)
+    fillCorner.Parent = fill
+    local fillGrad = Instance.new("UIGradient")
+    fillGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(120, 60, 240)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(206, 160, 255)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 60, 240)),
+    })
+    fillGrad.Parent = fill
+    TS:Create(fill, TweenInfo.new(2.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = UDim2.fromScale(0.96, 1),
+    }):Play()
+
+    local percent = Instance.new("TextLabel")
+    percent.Name = "Percent"
+    percent.Size = UDim2.new(1, 0, 0, 16)
+    percent.Position = UDim2.fromScale(0, 0.735)
+    percent.BackgroundTransparency = 1
+    percent.Text = "Connecting..."
+    percent.Font = Enum.Font.Gotham
+    percent.TextSize = 10
+    percent.TextColor3 = Color3.fromRGB(152, 132, 182)
+    percent.Parent = gui
+
+    VioletLoaderGui = gui
+    VioletLoaderParts = {
+        backdrop = backdrop,
+        glow = glow,
+        logo = logo,
+        title = title,
+        sub = sub,
+        bar = barBg,
+        fill = fill,
+        percent = percent,
+    }
+
+    task.spawn(function()
+        local progress = 0
+        while gui.Parent and not VioletLoadingDone and progress < 96 do
+            progress = math.min(96, progress + math.random(2, 7))
+            if percent.Parent then
+                percent.Text = ("Preparing modules... %d%%"):format(progress)
+            end
+            task.wait(math.random(8, 16) / 100)
+        end
+    end)
+end
+
+local function VioletFinishLoading()
+    if VioletLoadingDone then return end
+    VioletLoadingDone = true
+    local gui = VioletLoaderGui
+    if not gui or not gui.Parent then return end
+    local TS = game:GetService("TweenService")
+
+    if VioletLoaderParts and VioletLoaderParts.fill then
+        pcall(function()
+            TS:Create(VioletLoaderParts.fill, TweenInfo.new(0.35, Enum.EasingStyle.Quad), {
+                Size = UDim2.fromScale(1, 1),
+            }):Play()
+        end)
+    end
+    if VioletLoaderParts and VioletLoaderParts.percent then
+        VioletLoaderParts.percent.Text = "Ready."
+    end
+    task.wait(0.3)
+
+    for _, obj in ipairs(gui:GetDescendants()) do
+        if obj:IsA("GuiObject") then
+            local goal = { BackgroundTransparency = 1 }
+            if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+                goal.TextTransparency = 1
+            end
+            if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+                goal.ImageTransparency = 1
+            end
+            pcall(function()
+                TS:Create(obj, TweenInfo.new(0.55, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), goal):Play()
+            end)
+        elseif obj:IsA("UIStroke") then
+            pcall(function()
+                TS:Create(obj, TweenInfo.new(0.55), { Transparency = 1 }):Play()
+            end)
+        end
+    end
+    task.wait(0.62)
+    if gui then gui:Destroy() end
+    VioletLoaderGui, VioletLoaderParts = nil, nil
+end
+
+VioletCreateLoader()
+-- Safety net: if a feature errors while the menu is being built, do not
+-- leave the player staring at the loading screen forever.
+task.delay(30, function()
+    pcall(VioletFinishLoading)
+end)
 
 local Window = redzlib:MakeWindow({
-    Title = "Redz Hub | Blox Fruits",
-    SubTitle = "Farm",
-    SaveFolder = "RedzHub_BloxFruits"
+    Title = _G.VioletHub.Name,
+    SubTitle = _G.VioletHub.SubTitle,
+    SaveFolder = _G.VioletHub.SaveFolder
 })
+
+--========================================================--
+--  Violet Hub presentation layer
+--  * animated anime wallpaper inside the menu
+--  * draggable V toggle button that opens / hides the hub
+--  * smooth scale in / out animations
+--========================================================--
+local VioletUIS = game:GetService("UserInputService")
+local VioletTS = game:GetService("TweenService")
+
+local function VioletGuiParent()
+    local parent
+    pcall(function() parent = game:GetService("CoreGui") end)
+    if not parent then
+        local plr = game:GetService("Players").LocalPlayer
+        parent = plr and plr:FindFirstChild("PlayerGui")
+    end
+    return parent
+end
+
+local VioletHubGui
+do
+    local parent = VioletGuiParent()
+    if parent then
+        for _, gui in ipairs(parent:GetChildren()) do
+            if gui.Name == "redz Library V5" then
+                VioletHubGui = gui
+                break
+            end
+        end
+    end
+end
+
+local VioletMainFrame = VioletHubGui and VioletHubGui:FindFirstChild("Hub")
+local VioletHubScale = VioletHubGui and VioletHubGui:FindFirstChild("Scale")
+local VioletBaseScale = (VioletHubScale and VioletHubScale.Scale) or 1
+if VioletBaseScale <= 0 then VioletBaseScale = 1 end
+if VioletHubScale then
+    -- start slightly small; the loading screen hides this until we open.
+    pcall(function() VioletHubScale.Scale = VioletBaseScale * 0.9 end)
+end
+
+local VioletHubOpen = true
+local VioletHubBusy = false
+
+local function VioletSetHubOpen(open, instant)
+    if not (VioletHubGui and VioletHubGui.Parent) then return end
+    if VioletHubBusy and not instant then return end
+    VioletHubBusy = true
+
+    local scale = VioletHubScale or VioletHubGui:FindFirstChild("Scale")
+    local ti = TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+    if open then
+        VioletHubGui.Enabled = true
+        if VioletMainFrame then
+            VioletMainFrame.Visible = true
+        end
+        if scale then
+            scale.Scale = instant and VioletBaseScale or (VioletBaseScale * 0.9)
+            VioletTS:Create(scale, ti, { Scale = VioletBaseScale }):Play()
+        end
+        VioletHubOpen = true
+    else
+        if scale then
+            VioletTS:Create(scale, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+                Scale = VioletBaseScale * 0.88,
+            }):Play()
+        end
+        if not instant then
+            task.wait(0.21)
+        end
+        if VioletHubGui and VioletHubGui.Parent then
+            VioletHubGui.Enabled = false
+        end
+        VioletHubOpen = false
+    end
+
+    task.wait(instant and 0 or 0.1)
+    VioletHubBusy = false
+end
+
+_G.__VioletHideUI = function()
+    VioletSetHubOpen(false)
+end
+
+-- ---------------------------------------------------------
+--  Animated wallpaper
+-- ---------------------------------------------------------
+local VioletBgList = {}
+local VioletCustomBg = VioletLocalAsset(_G.VioletBackgroundFile)
+if VioletCustomBg then
+    table.insert(VioletBgList, VioletCustomBg)
+end
+for _, entry in ipairs(_G.VioletBackgrounds or {}) do
+    local uri = VioletAssetUri(entry)
+    if uri then
+        table.insert(VioletBgList, uri)
+    end
+    -- Some clients resolve the raw decal id directly, so keep it as a
+    -- second chance before falling back to the animated gradient.
+    if type(entry) == "number" then
+        table.insert(VioletBgList, "rbxassetid://" .. tostring(entry))
+    end
+    if type(entry) == "string" then
+        local id = entry:match("^rbxassetid://(%d+)$")
+        if id then
+            table.insert(VioletBgList, "rbxthumb://type=Asset&id=" .. id .. "&w=420&h=420")
+        end
+    end
+end
+local VioletBgPrimary = (not VioletCustomBg) and (VioletAssetUri(_G.VioletBackgroundId) or VioletBgList[1]) or nil
+if VioletBgPrimary and VioletBgList[1] ~= VioletBgPrimary then
+    table.insert(VioletBgList, 1, VioletBgPrimary)
+end
+
+local function VioletBuildWallpaper()
+    if not (VioletMainFrame and VioletMainFrame.Parent) then return end
+    if VioletMainFrame:FindFirstChild("VioletWallpaper") then return end
+
+    local holder = Instance.new("Frame")
+    holder.Name = "VioletWallpaper"
+    holder.Size = UDim2.fromScale(1, 1)
+    holder.BackgroundTransparency = 1
+    holder.ClipsDescendants = true
+    holder.ZIndex = 0
+    holder.Parent = VioletMainFrame
+    local holderCorner = Instance.new("UICorner")
+    holderCorner.CornerRadius = UDim.new(0, 14)
+    holderCorner.Parent = holder
+
+    -- Fallback gradient: always visible even if the image asset fails.
+    local gradientFrame = Instance.new("Frame")
+    gradientFrame.Name = "Gradient"
+    gradientFrame.Size = UDim2.fromScale(1, 1)
+    gradientFrame.BackgroundColor3 = Color3.fromRGB(30, 12, 52)
+    gradientFrame.BorderSizePixel = 0
+    gradientFrame.ZIndex = 0
+    gradientFrame.Parent = holder
+    local grad = Instance.new("UIGradient")
+    grad.Rotation = 35
+    grad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0.00, Color3.fromRGB(26, 10, 46)),
+        ColorSequenceKeypoint.new(0.45, Color3.fromRGB(72, 28, 128)),
+        ColorSequenceKeypoint.new(0.75, Color3.fromRGB(122, 62, 196)),
+        ColorSequenceKeypoint.new(1.00, Color3.fromRGB(28, 12, 50)),
+    })
+    grad.Parent = gradientFrame
+    VioletTS:Create(grad, TweenInfo.new(14, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, true), {
+        Rotation = 395,
+    }):Play()
+
+    local img
+    if #VioletBgList > 0 then
+        img = Instance.new("ImageLabel")
+        img.Name = "AnimeGirl"
+        img.Size = UDim2.fromScale(1.18, 1.18)
+        img.Position = UDim2.fromScale(0.5, 0.5)
+        img.AnchorPoint = Vector2.new(0.5, 0.5)
+        img.BackgroundTransparency = 1
+        img.BorderSizePixel = 0
+        img.Image = VioletBgList[1]
+        img.ImageColor3 = Color3.fromRGB(238, 224, 255)
+        img.ImageTransparency = 0.12
+        img.ScaleType = Enum.ScaleType.Crop
+        img.ZIndex = 0
+        img.Parent = holder
+
+        -- Ken Burns style zoom (position is reserved for mouse parallax).
+        VioletTS:Create(img, TweenInfo.new(18, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+            Size = UDim2.fromScale(1.3, 1.3),
+        }):Play()
+
+        -- Try a few IDs, then quietly fall back to the gradient.
+        task.spawn(function()
+            local index = 1
+            while img.Parent and index <= #VioletBgList do
+                task.wait(3)
+                if not img.Parent then return end
+                local loaded = false
+                pcall(function() loaded = img.IsLoaded end)
+                if loaded then return end
+                index = index + 1
+                if VioletBgList[index] then
+                    pcall(function() img.Image = VioletBgList[index] end)
+                end
+            end
+            if img.Parent then
+                local loaded = false
+                pcall(function() loaded = img.IsLoaded end)
+                if not loaded then
+                    img.Visible = false
+                end
+            end
+        end)
+    end
+
+    -- Violet tint wash.
+    local tint = Instance.new("Frame")
+    tint.Name = "Tint"
+    tint.Size = UDim2.fromScale(1, 1)
+    tint.BackgroundColor3 = _G.VioletAccent2
+    tint.BackgroundTransparency = 0.74
+    tint.BorderSizePixel = 0
+    tint.ZIndex = 0
+    tint.Parent = holder
+    local tintGrad = Instance.new("UIGradient")
+    tintGrad.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0.0, 0.2),
+        NumberSequenceKeypoint.new(0.55, 0.85),
+        NumberSequenceKeypoint.new(1.0, 0.35),
+    })
+    tintGrad.Rotation = 90
+    tintGrad.Parent = tint
+
+    -- Dark bottom so option text stays readable.
+    local shade = Instance.new("Frame")
+    shade.Name = "Shade"
+    shade.Size = UDim2.fromScale(1, 1)
+    shade.BackgroundColor3 = Color3.fromRGB(8, 4, 16)
+    shade.BackgroundTransparency = 0.3
+    shade.BorderSizePixel = 0
+    shade.ZIndex = 0
+    shade.Parent = holder
+    local shadeGrad = Instance.new("UIGradient")
+    shadeGrad.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0.00, 0.95),
+        NumberSequenceKeypoint.new(0.45, 0.72),
+        NumberSequenceKeypoint.new(1.00, 0.18),
+    })
+    shadeGrad.Rotation = 90
+    shadeGrad.Parent = shade
+
+    -- Soft floating sparks.
+    for i = 1, 14 do
+        local spark = Instance.new("Frame")
+        spark.Name = "Spark" .. i
+        spark.BackgroundColor3 = (i % 2 == 0) and Color3.fromRGB(214, 176, 255) or _G.VioletAccent
+        spark.BackgroundTransparency = 0.45
+        spark.BorderSizePixel = 0
+        spark.Size = UDim2.fromOffset(math.random(2, 4), math.random(2, 4))
+        spark.Position = UDim2.fromScale(math.random(), math.random())
+        spark.ZIndex = 0
+        spark.Parent = holder
+        local sparkCorner = Instance.new("UICorner")
+        sparkCorner.CornerRadius = UDim.new(1, 0)
+        sparkCorner.Parent = spark
+
+        task.spawn(function()
+            task.wait(math.random() * 4)
+            while spark.Parent do
+                local startX = math.random()
+                spark.Position = UDim2.fromScale(startX, 1.05)
+                spark.BackgroundTransparency = 0.35
+                local travel = math.random(6, 13)
+                pcall(function()
+                    VioletTS:Create(spark, TweenInfo.new(travel, Enum.EasingStyle.Linear), {
+                        Position = UDim2.fromScale(startX + (math.random() - 0.5) * 0.15, -0.08),
+                        BackgroundTransparency = 1,
+                    }):Play()
+                end)
+                task.wait(travel + math.random(0, 3))
+            end
+        end)
+    end
+
+    -- Gentle mouse parallax.
+    local parallaxConn
+    parallaxConn = VioletUIS.InputChanged:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+        if not (holder.Parent and img and img.Visible) then return end
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local vp = cam.ViewportSize
+        local dx = (input.Position.X / math.max(vp.X, 1)) - 0.5
+        local dy = (input.Position.Y / math.max(vp.Y, 1)) - 0.5
+        pcall(function()
+            VioletTS:Create(img, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+                Position = UDim2.fromScale(0.5 - dx * 0.03, 0.5 - dy * 0.03),
+            }):Play()
+        end)
+    end)
+    _G.__VioletParallaxConn = parallaxConn
+end
+VioletBuildWallpaper()
+
+-- ---------------------------------------------------------
+--  Floating V toggle button
+-- ---------------------------------------------------------
+local VioletIconAsset = VioletLocalAsset(_G.VioletIconFile)
+if not VioletIconAsset and type(_G.VioletIconId) == "string" and _G.VioletIconId ~= "" then
+    VioletIconAsset = VioletAssetUri(_G.VioletIconId)
+end
+
+local function VioletBuildToggle()
+    local parent = VioletGuiParent()
+    if not parent then return end
+    if parent:FindFirstChild("VioletHubToggle") then return end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "VioletHubToggle"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 999999
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    local parentOk = pcall(function() gui.Parent = parent end)
+    if not parentOk then
+        local plr = game:GetService("Players").LocalPlayer
+        gui.Parent = plr and plr:FindFirstChild("PlayerGui")
+    end
+
+    local button = Instance.new("ImageButton")
+    button.Name = "Button"
+    button.Size = UDim2.fromOffset(56, 56)
+    button.Position = UDim2.new(1, -24, 0.5, 0)
+    button.AnchorPoint = Vector2.new(0.5, 0.5)
+    button.BackgroundColor3 = _G.VioletAccent
+    button.BackgroundTransparency = 0.05
+    button.AutoButtonColor = false
+    button.BorderSizePixel = 0
+    button.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 17)
+    corner.Parent = button
+
+    local grad = Instance.new("UIGradient")
+    grad.Rotation = 130
+    grad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0.00, Color3.fromRGB(190, 160, 255)),
+        ColorSequenceKeypoint.new(0.50, Color3.fromRGB(146, 104, 250)),
+        ColorSequenceKeypoint.new(1.00, Color3.fromRGB(105, 62, 238)),
+    })
+    grad.Parent = button
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(226, 206, 255)
+    stroke.Transparency = 0.45
+    stroke.Thickness = 1.5
+    stroke.Parent = button
+
+    local shadow = Instance.new("ImageLabel")
+    shadow.Name = "Shadow"
+    shadow.Size = UDim2.fromScale(1.7, 1.7)
+    shadow.Position = UDim2.fromScale(0.5, 0.55)
+    shadow.AnchorPoint = Vector2.new(0.5, 0.5)
+    shadow.BackgroundTransparency = 1
+    shadow.Image = "rbxassetid://1316045217"
+    shadow.ImageColor3 = _G.VioletAccent2
+    shadow.ImageTransparency = 0.45
+    shadow.ZIndex = 0
+    shadow.Parent = button
+
+    local icon = Instance.new("ImageLabel")
+    icon.Name = "Icon"
+    icon.Size = UDim2.fromScale(VioletIconAsset and 1 or 0.62, VioletIconAsset and 1 or 0.62)
+    icon.Position = UDim2.fromScale(0.5, 0.5)
+    icon.AnchorPoint = Vector2.new(0.5, 0.5)
+    icon.BackgroundTransparency = 1
+    icon.Image = VioletIconAsset or ""
+    icon.ImageTransparency = VioletIconAsset and 0 or 1
+    icon.Visible = VioletIconAsset ~= nil
+    icon.Parent = button
+
+    -- Soft top gloss, like the provided icon artwork.
+    local gloss = Instance.new("Frame")
+    gloss.Name = "Gloss"
+    gloss.Size = UDim2.fromScale(1, 0.52)
+    gloss.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    gloss.BackgroundTransparency = 0.88
+    gloss.BorderSizePixel = 0
+    gloss.Parent = button
+    local glossCorner = Instance.new("UICorner")
+    glossCorner.CornerRadius = UDim.new(0, 17)
+    glossCorner.Parent = gloss
+    if VioletIconAsset then
+        -- The uploaded artwork already includes the badge background.
+        gloss.Visible = false
+        button.BackgroundTransparency = 1
+        grad.Enabled = false
+        stroke.Transparency = 1
+    end
+
+    local letterShadow = Instance.new("TextLabel")
+    letterShadow.Name = "VShadow"
+    letterShadow.Size = UDim2.fromScale(1, 1)
+    letterShadow.Position = UDim2.fromOffset(0, 2)
+    letterShadow.BackgroundTransparency = 1
+    letterShadow.Text = "V"
+    letterShadow.Font = Enum.Font.GothamBlack
+    letterShadow.TextSize = 34
+    letterShadow.TextColor3 = Color3.fromRGB(78, 36, 168)
+    letterShadow.TextTransparency = 0.35
+    letterShadow.Visible = VioletIconAsset == nil
+    letterShadow.Parent = button
+
+    local letter = Instance.new("TextLabel")
+    letter.Name = "V"
+    letter.Size = UDim2.fromScale(1, 1)
+    letter.BackgroundTransparency = 1
+    letter.Text = "V"
+    letter.Font = Enum.Font.GothamBlack
+    letter.TextSize = 34
+    letter.TextColor3 = Color3.fromRGB(255, 255, 255)
+    letter.Visible = VioletIconAsset == nil
+    letter.Parent = button
+    local letterGrad = Instance.new("UIGradient")
+    letterGrad.Rotation = 90
+    letterGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(245, 239, 255)),
+    })
+    letterGrad.Parent = letter
+
+    local scale = Instance.new("UIScale")
+    scale.Parent = button
+    -- Breathing glow instead of a breathing size, so click-scale stays clean.
+    if not VioletIconAsset then
+        VioletTS:Create(stroke, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+            Transparency = 0.2,
+        }):Play()
+    end
+
+    local function setPressed(pressed)
+        pcall(function()
+            VioletTS:Create(button, TweenInfo.new(0.12, Enum.EasingStyle.Quad), {
+                BackgroundTransparency = VioletIconAsset and 1 or (pressed and 0.25 or 0.05),
+            }):Play()
+            VioletTS:Create(scale, TweenInfo.new(0.12, Enum.EasingStyle.Quad), {
+                Scale = pressed and 0.9 or 1,
+            }):Play()
+        end)
+    end
+
+    local function toggleHub()
+        setPressed(true)
+        task.delay(0.13, function() setPressed(false) end)
+        if VioletHubOpen then
+            VioletSetHubOpen(false)
+        else
+            VioletSetHubOpen(true)
+        end
+        if not VioletHubOpen then
+            pcall(function()
+                local sfx = Instance.new("Sound")
+                sfx.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+                sfx.Volume = 0.18
+                sfx.Parent = gui
+                sfx:Play()
+                task.delay(1, function() if sfx then sfx:Destroy() end end)
+            end)
+        end
+    end
+
+    button.Activated:Connect(toggleHub)
+
+    -- Drag support.
+    local dragging, dragStart, startPos
+    button.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = button.Position
+        end
+    end)
+    VioletUIS.InputChanged:Connect(function(input)
+        if not dragging then return end
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+            local delta = input.Position - dragStart
+            button.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+    VioletUIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    return gui
+end
+local VioletToggleGui = VioletBuildToggle()
+
+-- Right Ctrl quickly shows / hides the hub.
+if _G.__VioletInputConn then
+    pcall(function() _G.__VioletInputConn:Disconnect() end)
+end
+_G.__VioletInputConn = VioletUIS.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Enum.KeyCode.RightControl then
+        if VioletHubOpen then
+            VioletSetHubOpen(false)
+        else
+            VioletSetHubOpen(true)
+        end
+    end
+end)
+
+-- If the GUI is ever destroyed, clean up the toggle too.
+if VioletHubGui then
+    VioletHubGui.Destroying:Connect(function()
+        if _G.__VioletParallaxConn then
+            pcall(function() _G.__VioletParallaxConn:Disconnect() end)
+            _G.__VioletParallaxConn = nil
+        end
+        if VioletToggleGui then
+            pcall(function() VioletToggleGui:Destroy() end)
+        end
+    end)
+end
 
 local FarmTab = Window:MakeTab({"Farm", "swords"})
 
@@ -2110,10 +2960,19 @@ local function FireClickDetector(detector)
 end
 
 local function FireProximityPrompt(prompt)
-    if prompt and type(fireproximityprompt) == "function" then
+    if not prompt then return false end
+    if type(fireproximityprompt) == "function" then
         pcall(fireproximityprompt, prompt)
         return true
     end
+    -- Fallback for executors that do not expose fireproximityprompt.
+    local ok = pcall(function()
+        prompt:InputHoldBegin()
+        task.wait(tonumber(prompt.HoldDuration) or 0.1)
+        prompt:InputHoldEnd()
+    end)
+    if ok then return true end
+    pcall(function() prompt:InputHoldEnd() end)
     return false
 end
 
@@ -5217,7 +6076,7 @@ end)
 --  Defaults are set at the top of the file (before the UI),
 --  so a UI callback can never read a nil setting.
 --========================================================--
-print("Redz Hub loaded successfully! Farm tab ready.")
+print("Violet Hub loaded successfully! Farm tab ready.")
 
 local function LoadExtras()
 --========================================================--
@@ -5251,7 +6110,7 @@ for _, flag in ipairs({
     "XRengokuKey", "XPoleV2", "XBisentoV2", "XSkullGuitar", "XRainbowHaki",
     "XAutoSwan", "XCavendish", "XBigmom", "XTrainingDummy", "XSeaFarm",
     "XSeaBeast", "XPGB", "XShark", "XPiranha", "XTerrorShark", "XFishCrew",
-    "XHauntedCrew", "XFishBoat", "XAutoPressW", "XNoClipShip", "XBoatSpeed",
+    "XHauntedCrew", "XFishBoat", "XSeaGun", "XAutoPressW", "XNoClipShip", "XBoatSpeed",
     "XFrozenTP", "XLeviathan", "XKitsuneFind", "XKitsuneShrine",
     "XKitsuneEmber", "XKitsuneTrade", "XAutoBuyBait", "XAutoFishing",
     "XFishQuest", "XFishComplete", "XFishSell", "XFishSkill",
@@ -5267,6 +6126,13 @@ for _, flag in ipairs({
     "XDodgeNoCool", "XInfGeppo", "XAutoPvP", "XAutoSaved",
 }) do
     _G[flag] = false
+end
+
+-- Sailing uses a long-lived HRP tween, so cancel any tween left over
+-- from a previous execution before the new UI is built.
+if _G.__XSeaTween then
+    pcall(function() _G.__XSeaTween:Cancel() end)
+    _G.__XSeaTween = nil
 end
 
 local XRun = {}
@@ -5757,6 +6623,22 @@ local function XFishingRequest()
     return fish and fish:FindFirstChild("FishingRequest")
 end
 
+-- The game exposes the rod's real cast range through FishingClient/Config.
+-- Using a hardcoded 100 could cast short on late-game rods.
+local function XFishingMaxDistance()
+    local fish = ReplicatedStorage:FindFirstChild("FishReplicated")
+    local client = fish and fish:FindFirstChild("FishingClient")
+    local config = client and client:FindFirstChild("Config")
+    if config then
+        local ok, cfg = pcall(require, config)
+        local rod = ok and cfg and cfg.Rod
+        if rod and tonumber(rod.MaxLaunchDistance) then
+            return tonumber(rod.MaxLaunchDistance)
+        end
+    end
+    return 100
+end
+
 local function XMyLevel()
     local data = LocalPlayer:FindFirstChild("Data")
     local level = data and data:FindFirstChild("Level")
@@ -5800,6 +6682,19 @@ local function XWaterTop()
         return plane.Position.Y + plane.Size.Y * 0.5
     end
     return nil
+end
+
+-- Fishing needs the water height at the cast point, not just the top of
+-- the map plane. Blox Fruits ships a module for this; fall back to the
+-- plane top when it is unavailable.
+local function XWaterHeightAt(pos)
+    local util = ReplicatedStorage:FindFirstChild("Util")
+    local mod = util and util:FindFirstChild("GetWaterHeightAtLocation")
+    if mod and pos then
+        local ok, height = pcall(function() return require(mod)(pos) end)
+        if ok and height then return height end
+    end
+    return XWaterTop()
 end
 
 -- `_WorldOrigin.Locations` children are CFrameValues, not parts, so they
@@ -6389,33 +7284,142 @@ local function XSeaWanted(name)
     if _G.XTerrorShark and (string.find(n, "terrorshark") or string.find(n, "terror shark")) then return true end
     if _G.XShark and string.find(n, "shark") and not string.find(n, "terror") then return true end
     if _G.XPiranha and string.find(n, "piranha") then return true end
-    if _G.XFishCrew and string.find(n, "fish crew") then return true end
-    if _G.XHauntedCrew and string.find(n, "haunted crew") then return true end
+    if _G.XFishCrew and string.find(n, "crew") and not string.find(n, "haunted") then return true end
+    if _G.XHauntedCrew and string.find(n, "haunted") then return true end
     if _G.XFishBoat and (string.find(n, "fishboat") or string.find(n, "fish boat")) then return true end
     if _G.XLeviathan and string.find(n, "leviathan") then return true end
+    -- The dedicated "Auto Gun Damage" toggle can target these events on
+    -- its own, so the shared sea tick must consider them wanted too.
+    -- Otherwise the sea tick would think there is nothing to fight and
+    -- keep sailing away from a ship/gun target.
+    if _G.XSeaGun then
+        if string.find(n, "seabeast") or string.find(n, "sea beast") then return true end
+        if string.find(n, "leviathan") then return true end
+        if string.find(n, "fishboat") or string.find(n, "fish boat") then return true end
+        if (string.find(n, "pirate") or string.find(n, "marine")) and string.find(n, "brigade") then return true end
+        if string.find(n, "ship") then return true end
+    end
     return false
 end
 
-local function XSeaNearest()
+-- Sea enemies live in a few different containers depending on the event:
+--   Enemies / SeaBeasts -> sea beasts, sharks, crews, leviathan
+--   Boats              -> pirate brigades, fish boats, ship raids
+-- The old code only looked at the first two, so "Fish Boat" and "Pirate
+-- GrandBrigade" toggles never found anything.
+local function XSeaTargetPos(obj)
+    if not (obj and obj.Parent) then return nil end
+    if obj:IsA("BasePart") then return obj.Position end
+    local root = obj:FindFirstChild("HumanoidRootPart")
+    if root and root:IsA("BasePart") then return root.Position end
+    if obj.PrimaryPart then return obj.PrimaryPart.Position end
+    local ok, pivot = pcall(function() return obj:GetPivot() end)
+    if ok and pivot then return pivot.Position end
+    return nil
+end
+
+local function XSeaAlive(obj)
+    if not (obj and obj.Parent) then return false end
+    local health = obj:FindFirstChild("Health")
+    if health and health:IsA("ValueBase") then return health.Value > 0 end
+    local hum = obj:FindFirstChildOfClass("Humanoid")
+    if hum then return hum.Health > 0 end
+    -- Some event models expose neither Health nor a Humanoid until they
+    -- are damaged. The reference treats their existence as "alive".
+    return true
+end
+
+local function XSeaHitPart(obj)
+    if not obj then return nil end
+    if obj:IsA("BasePart") then return obj end
+    return obj:FindFirstChild("Head")
+        or obj:FindFirstChild("HumanoidRootPart")
+        or obj.PrimaryPart
+        or obj:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function XSeaIsSkillTarget(obj)
+    if not obj then return false end
+    local n = string.lower(obj.Name)
+    if string.find(n, "seabeast") or string.find(n, "sea beast") then return true end
+    if n == "leviathan" then return true end
+    if string.find(n, "fishboat") or string.find(n, "fish boat") then return true end
+    if string.find(n, "pirate") and string.find(n, "brigade") then return true end
+    if string.find(n, "ship") then return true end
+    return false
+end
+
+local function XSkillsAny(s)
+    s = s or _G.XSeaSkills
+    if not s then return false end
+    local groups = {
+        {"Melee", {"Z", "X", "C"}},
+        {"Sword", {"Z", "X"}},
+        {"Blox Fruit", {"Z", "X", "C", "V", "F"}},
+        {"Gun", {"Z", "X"}},
+    }
+    for _, grp in ipairs(groups) do
+        local cat, keys = grp[1], grp[2]
+        for _, k in ipairs(keys) do
+            if s[cat] and s[cat][k] then return true end
+        end
+    end
+    return false
+end
+
+local function XSeaHasSkills()
+    return XSkillsAny(_G.XSeaSkills)
+end
+
+-- "Fire everything" skill set used by trials and the Dojo bamboo, which
+-- the reference clears with every weapon skill (no skill picker there).
+local XEverySkill = {
+    Melee = {Z = true, X = true, C = true},
+    Sword = {Z = true, X = true},
+    ["Blox Fruit"] = {Z = true, X = true, C = true, V = true, F = true},
+    Gun = {Z = true, X = true},
+}
+
+local function XSeaNearest(predicate, maxDist)
     local hrp = XHRP()
     if not hrp then return nil end
-    local best, bestDist = nil, 5000
+    local best, bestDist = nil, maxDist or 5000
+    local seen = {}
     local folders = {
         Workspace:FindFirstChild("Enemies"),
         Workspace:FindFirstChild("SeaBeasts"),
+        Workspace:FindFirstChild("Boats"),
     }
     for _, folder in ipairs(folders) do
         if folder then
             for _, obj in ipairs(folder:GetChildren()) do
-                if obj:IsA("Model") and XSeaWanted(obj.Name) then
-                    local hum = obj:FindFirstChildOfClass("Humanoid")
-                    local root = obj:FindFirstChild("HumanoidRootPart")
-                    local healthPart = obj:FindFirstChild("Health")
-                    local hp = hum and hum.Health
-                        or (healthPart and tonumber(healthPart.Value))
-                        or 0
-                    if root and hp > 0 then
-                        local d = (root.Position - hrp.Position).Magnitude
+                -- Never target a player-owned boat. NPC ship raids live in
+                -- Enemies, so anything in Boats with a Player Owner is just
+                -- someone's ride (including our own) and must be ignored.
+                local owner = obj:FindFirstChild("Owner")
+                local playerBoat = false
+                if owner then
+                    local val = owner.Value
+                    if val == LocalPlayer or tostring(val) == LocalPlayer.Name then
+                        playerBoat = true
+                    elseif typeof(val) == "Instance" and val:IsA("Player") then
+                        playerBoat = true
+                    else
+                        for _, p in ipairs(Players:GetPlayers()) do
+                            if p.Name == tostring(val) then
+                                playerBoat = true
+                                break
+                            end
+                        end
+                    end
+                end
+                local wanted = predicate and predicate(obj) or XSeaWanted(obj.Name)
+                if not playerBoat and obj:IsA("Model") and not seen[obj]
+                    and wanted and XSeaAlive(obj) then
+                    seen[obj] = true
+                    local pos = XSeaTargetPos(obj)
+                    if pos then
+                        local d = (pos - hrp.Position).Magnitude
                         if d < bestDist then
                             best, bestDist = obj, d
                         end
@@ -6427,10 +7431,134 @@ local function XSeaNearest()
     return best, bestDist
 end
 
-local function XSeaUseSkills(target)
-    local skills = _G.XSeaSkills
+-- Continuous, non-blocking tween. TravelTo() is blocking and forces
+-- PlatformStand, which would eject us from the boat; the reference sea
+-- farm instead tweens the HumanoidRootPart while seated, so the boat is
+-- dragged along with the movement.
+local XSeaActiveTween = nil
+local XSeaGoalPos = nil
+local XSeaLastBuy = 0
+local XSeaSeatSince = nil
+
+local function XSeaMoveTo(dest, speed, faceTo)
+    if not dest then return false end
+    local hrp = XHRP()
+    if not hrp then return false end
+    local dist = (dest - hrp.Position).Magnitude
+    if dist < 3 then
+        if XSeaActiveTween then
+            pcall(function() XSeaActiveTween:Cancel() end)
+            XSeaActiveTween = nil
+            XSeaGoalPos = nil
+        end
+        return true
+    end
+    -- Do not restart a tween that is already heading to the same goal.
+    -- Without this the tick loop cancels the sail tween every 0.3s and
+    -- the boat never actually reaches the event lane.
+    if XSeaActiveTween and XSeaGoalPos and (XSeaGoalPos - dest).Magnitude < 6
+        and XSeaActiveTween.PlaybackState == Enum.PlaybackState.Playing then
+        return false
+    end
+    if XSeaActiveTween then
+        pcall(function() XSeaActiveTween:Cancel() end)
+        XSeaActiveTween = nil
+    end
+    -- The event lane is roughly ten million studs from the map, so a
+    -- literal speed-based tween would take hours. Cap long trips at a
+    -- few seconds (still a smooth CFrame tween, not a raw teleport).
+    local duration = dist / math.max(tonumber(speed) or 300, 10)
+    duration = math.clamp(duration, 0.15, 8)
+    local goal = { CFrame = CFrame.new(dest) }
+    if faceTo then
+        goal.CFrame = CFrame.lookAt(dest, faceTo)
+    end
+    local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), goal)
+    XSeaActiveTween = tween
+    XSeaGoalPos = dest
+    _G.__XSeaTween = tween
+    tween:Play()
+    return false
+end
+
+local function XSeaStopMove()
+    if XSeaActiveTween then
+        pcall(function() XSeaActiveTween:Cancel() end)
+        XSeaActiveTween = nil
+    end
+    XSeaGoalPos = nil
+    if _G.__XSeaTween then
+        pcall(function() _G.__XSeaTween:Cancel() end)
+        _G.__XSeaTween = nil
+    end
+end
+
+-- Buy a boat, sit in it, then drive out to the event lane. Works on its
+-- own so the Mirage / Prehistoric "find island" toggles can call it even
+-- when "Auto Start Farm" is off.
+local function XSeaSail()
+    if _G.__ExtrasGen ~= XGen then return end
+    if not XAlive() then return end
+    local hrp = XHRP()
+    if not hrp then return end
+
+    local boat = XMyBoat()
+    if not boat then
+        local dealer = XBoatDealerPos()
+        local d = (dealer - hrp.Position).Magnitude
+        XSeaMoveTo(dealer, d <= 90 and 900 or 170)
+        if d <= 14 and os.clock() - XSeaLastBuy > 3 then
+            XSeaLastBuy = os.clock()
+            pcall(function() CommF:InvokeServer("BuyBoat", _G.XSelectedBoat or "Guardian") end)
+            XNotify("Sea Farm", "Buying " .. tostring(_G.XSelectedBoat or "Guardian"))
+        end
+        return
+    end
+
+    local seat = XBoatSeat(boat)
+    if not seat then return end
+    local hum = GetHumanoid()
+    if not hum then return end
+
+    if hum.SeatPart ~= seat then
+        local seatPos = seat.Position + Vector3.new(0, 2, 0)
+        local d = (seatPos - hrp.Position).Magnitude
+        XSeaMoveTo(seatPos, d <= 90 and 900 or 170)
+        if d <= 12 then
+            XSeaSeatSince = XSeaSeatSince or os.clock()
+            if os.clock() - XSeaSeatSince >= 0.6 then
+                -- Standing on a VehicleSeat is not reliable (streaming /
+                -- collision), so sit explicitly like the reference does.
+                pcall(function() seat:Sit(hum) end)
+                XSeaSeatSince = nil
+            end
+        else
+            XSeaSeatSince = nil
+        end
+        return
+    end
+
+    XSeaSeatSince = nil
+    -- Seated with nothing to fight: keep the boat moving toward open sea
+    -- so sea events have a chance to spawn around us.
+    XSeaMoveTo(Vector3.new(-10000000, 31, 37016.25), 170)
+end
+
+local function XSeaUseSkills(target, skillSet)
+    local skills = skillSet or _G.XSeaSkills
     if not skills or os.clock() - XSeaLastSkill < 0.6 then return end
     XSeaLastSkill = os.clock()
+
+    -- Point the camera at the target before casting. Blox Fruits aims
+    -- most fruit/gun skills along the camera look vector, so without
+    -- this the keys fire into empty space.
+    local aim = target and XSeaTargetPos(target)
+    local camera = Workspace.CurrentCamera
+    if aim and camera then
+        pcall(function()
+            camera.CFrame = CFrame.lookAt(camera.CFrame.Position, aim)
+        end)
+    end
 
     local groups = {
         {"Melee", {"Z", "X", "C"}},
@@ -6449,7 +7577,9 @@ local function XSeaUseSkills(target)
         end
         if any then
             EquipWeapon(weapon)
-            task.wait(0.05)
+            -- Give the server a moment to confirm the tool swap before
+            -- firing keys, otherwise fruit/sword casts are dropped.
+            task.wait(0.12)
             for _, key in ipairs(keys) do
                 if skills[weapon][key] then XPress(key) end
             end
@@ -6457,49 +7587,236 @@ local function XSeaUseSkills(target)
     end
 end
 
+-- Sea props such as FishBoat / PirateGrandBrigade have a Health value but
+-- no Humanoid, so AttackTarget() would never damage them. Fire the same
+-- RegisterHit the farm uses with the part as the victim.
+local function XSeaHit(target)
+    if not target or IsCastingSkill() then return end
+    local part = XSeaHitPart(target)
+    if not part then return end
+    -- Always send the enemy explicitly (the reference sea farm does the
+    -- same). Relying on AttackTarget()'s empty hit list could miss
+    -- Health-only props such as FishBoat.
+    if GetEquippedTool() == nil then
+        pcall(function() EquipWeapon(_G.SelectedWeapon or "Melee") end)
+    end
+    if RegisterHitRemote then
+        pcall(function()
+            RegisterHitRemote:FireServer(part, {{target, part}}, nil, tostring(math.random(10000000, 99999999)))
+        end)
+    end
+    if RegisterAttackRemote and _G.FastAttackEnabled then
+        pcall(function() RegisterAttackRemote:FireServer(0) end)
+    end
+end
+
+--========================================================--
+--  Sea Gun Damage (Sea Beast / Ship Raid)
+--  Sea beasts, fish boats and grand-brigade ships are Health-only
+--  models (no Humanoid), so the normal gun M1 cannot lock onto
+--  them. The game's own ShootGunEvent remote, however, accepts an
+--  arbitrary part and applies gun damage to it. While a gun is
+--  equipped we can therefore fire that remote at the target part
+--  and damage events that are normally immune to guns.
+--========================================================--
+local function XSeaGunWanted(obj)
+    if not obj then return false end
+    local n = string.lower(obj.Name)
+    if string.find(n, "seabeast") or string.find(n, "sea beast") then return true end
+    if string.find(n, "leviathan") then return true end
+    if string.find(n, "fishboat") or string.find(n, "fish boat") then return true end
+    if (string.find(n, "pirate") or string.find(n, "marine")) and string.find(n, "brigade") then return true end
+    if string.find(n, "ship") then return true end
+    return false
+end
+
+local XSeaGunWarnAt = 0
+
+local function XIsGunTool(tool)
+    if not tool then return false end
+    if tool.ToolTip == "Gun" then return true end
+    local n = string.lower(tool.Name)
+    return (string.find(n, "gun") or string.find(n, "pistol")
+        or string.find(n, "flintlock") or string.find(n, "bazooka")
+        or string.find(n, "musket") or string.find(n, "cannon")) ~= nil
+end
+
+-- Equip any held tool the game classifies as a Gun (ToolTip == "Gun").
+-- Relying on the tool name alone can miss guns such as Musket / Cannon,
+-- so prefer the game's own ToolTip and fall back to EquipWeapon.
+local function XEquipGunTool()
+    local char = GetCharacter()
+    if not char then return nil end
+    local equipped = GetEquippedTool()
+    if XIsGunTool(equipped) then return equipped end
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    if backpack then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        for _, tool in ipairs(backpack:GetChildren()) do
+            if tool:IsA("Tool") and XIsGunTool(tool) and hum then
+                local ok = pcall(function() hum:EquipTool(tool) end)
+                if ok then return tool end
+            end
+        end
+    end
+    return EquipWeapon("Gun")
+end
+
+local function XSeaGunFire(target, dist)
+    if not (target and XSeaGunWanted(target)) then return false end
+    local range = _G.XSeaGunRange or 600
+    if (dist or math.huge) > range then return false end
+    local part = XSeaHitPart(target)
+    if not part then return false end
+    local shoot = XNetRemote("RE/ShootGunEvent")
+    if not shoot then return false end
+
+    -- A gun has to be equipped: the server validates the shot against
+    -- the held tool, so the remote silently fails with anything else.
+    local tool = GetEquippedTool()
+    if not XIsGunTool(tool) then
+        tool = XEquipGunTool()
+        task.wait(0.08)
+        tool = GetEquippedTool() or tool
+    end
+    if not XIsGunTool(tool) then
+        if os.clock() - XSeaGunWarnAt > 10 then
+            XSeaGunWarnAt = os.clock()
+            XNotify("Sea Gun", "Equip or buy a gun to damage sea events.")
+        end
+        return false
+    end
+
+    -- Aim through the camera so the shot lands on the target part.
+    local camera = Workspace.CurrentCamera
+    if camera then
+        pcall(function()
+            camera.CFrame = CFrame.lookAt(camera.CFrame.Position, part.Position)
+        end)
+    end
+    for _ = 1, 3 do
+        pcall(function() shoot:FireServer(part.Position, {part}) end)
+    end
+    return true
+end
+
+local function XSeaGunTick()
+    if _G.__ExtrasGen ~= XGen then return end
+    if not XAlive() then return end
+    local target, dist = XSeaNearest(XSeaGunWanted, 100000)
+    if not target then
+        -- No gun target nearby: sail out so the feature also works on
+        -- its own (unless the normal sea tick is already doing it).
+        if not XRun["XSeaTick"] then XSeaSail() end
+        return
+    end
+    local pos = XSeaTargetPos(target)
+    if not pos then return end
+
+    -- If the normal sea tick is already running it owns movement.
+    -- Otherwise drive the boat / hover ourselves so this toggle works
+    -- on its own.
+    if not XRun["XSeaTick"] then
+        local hum = GetHumanoid()
+        if hum and (hum.SeatPart or hum.Sit) then
+            pcall(function() hum.Sit = false end)
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+            task.wait(0.05)
+        end
+        local dest = pos + Vector3.new(0, 60, 0)
+        local water = XWaterTop()
+        if water then
+            local minY = water + 45
+            if dest.Y < minY then dest = Vector3.new(dest.X, minY, dest.Z) end
+        end
+        XSeaMoveTo(dest, 450, pos)
+    end
+
+    local hrp = XHRP()
+    dist = hrp and (pos - hrp.Position).Magnitude or dist
+    XSeaGunFire(target, dist)
+end
+
 local function XSeaTick()
-    local target, dist = XSeaNearest()
-    if not target then return end
-    local root = target:FindFirstChild("HumanoidRootPart")
-    if not root then return end
+    if _G.__ExtrasGen ~= XGen then return end
+    if not XAlive() then return end
+    -- In gun mode, look further out so the sea tick approaches distant
+    -- ship / sea-beast events instead of sailing past them.
+    local target = XSeaNearest(nil, _G.XSeaGun and 100000 or 5000)
+    if not target then
+        -- Nothing to fight: buy a boat / sail out instead of silently
+        -- doing nothing on land. Sea events only spawn away from the map.
+        XSeaSail()
+        return
+    end
+
+    local pos = XSeaTargetPos(target)
+    if not pos then return end
 
     -- A sea target takes priority over sailing: leave the seat so the
-    -- character can be tweened above the target (same order as the
-    -- reference script). When nothing is around, the boat loop keeps
-    -- driving instead.
+    -- character can be tweened above the target.
     local hum = GetHumanoid()
     if hum and (hum.SeatPart or hum.Sit) then
         pcall(function() hum.Sit = false end)
         pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+        task.wait(0.1)
     end
 
+    local skill = XSeaIsSkillTarget(target)
+    local hasSkills = XSeaHasSkills()
+    -- Without skills selected, stay lower so the melee fallback is in
+    -- range instead of hovering just out of reach.
+    local hover = skill and (hasSkills and 60 or 30) or 14
+    local dest = pos + Vector3.new(0, hover, 0)
     local water = XWaterTop()
-    local floorY = math.max(root.Position.Y, (water or root.Position.Y) + 25)
-    XTravel(Vector3.new(root.Position.X, floorY + 15, root.Position.Z))
-
-    -- TravelTo blocks until the tween finishes, so the distance from
-    -- before the tween is stale. Re-measure before deciding to attack.
-    local myHrp = XHRP()
-    local nowDist = myHrp and (root.Position - myHrp.Position).Magnitude or dist
-
-    if nowDist and nowDist <= 150 then
-        if target:FindFirstChildOfClass("Humanoid") then
-            AttackTarget(target)
-        else
-            -- Some sea props (e.g. FishBoat) have a Health value but no
-            -- Humanoid, so hit their part directly through the same
-            -- RegisterHit path the farm uses.
-            local part = root or target.PrimaryPart
-            if part and RegisterHitRemote then
-                pcall(function()
-                    RegisterHitRemote:FireServer(part, {{target, part}}, nil, tostring(math.random(10000000, 99999999)))
-                end)
-            end
+    if water then
+        -- Never dip under the sea surface while chasing sharks.
+        local minY = water + (skill and 45 or 14)
+        if dest.Y < minY then
+            dest = Vector3.new(dest.X, minY, dest.Z)
         end
     end
-    if nowDist and nowDist <= 450 and _G.XSeaSkills then
-        XSeaUseSkills(target)
+    XSeaMoveTo(dest, 450, pos)
+
+    local hrp = XHRP()
+    local dist = hrp and (pos - hrp.Position).Magnitude or math.huge
+
+    if _G.XSeaGun and XSeaGunWanted(target) then
+        -- Dedicated gun mode owns the weapon for gun-able events
+        -- (XSeaGunTick fires the ShootGunEvent); the sea tick only
+        -- handles movement so the two loops do not keep swapping tools.
+        -- Non-gun targets (sharks, piranhas, crews) still fall through
+        -- to the normal skill / melee code below.
+        return
     end
+
+    if skill then
+        if dist <= 450 and hasSkills then
+            XSeaUseSkills(target)
+        elseif dist <= 75 then
+            -- No skills selected: still melee the target so the toggle
+            -- does something useful.
+            XSeaHit(target)
+        end
+        -- Gun M1 through the shoot remote (works at range, like the
+        -- reference sea farm).
+        local tool = GetEquippedTool()
+        if dist <= 500 and tool and tool.ToolTip == "Gun" then
+            local shoot = XNetRemote("RE/ShootGunEvent")
+            local part = XSeaHitPart(target)
+            if shoot and part then
+                pcall(function() shoot:FireServer(part.Position, {part}) end)
+            end
+        end
+    elseif dist <= 75 then
+        XSeaHit(target)
+    end
+end
+
+local function XSeaAnyTarget()
+    return _G.XSeaBeast or _G.XPGB or _G.XShark or _G.XPiranha
+        or _G.XTerrorShark or _G.XFishCrew or _G.XHauntedCrew
+        or _G.XFishBoat or _G.XLeviathan or _G.XDragoV3 or _G.XSeaGun
 end
 
 local function XSeaTargetToggle(tab, name, flag, desc)
@@ -6512,10 +7829,10 @@ local function XSeaTargetToggle(tab, name, flag, desc)
             if Value then
                 XStart("XSeaTick", 0.3, XSeaTick)
             else
-                local any = _G.XSeaBeast or _G.XPGB or _G.XShark or _G.XPiranha
-                    or _G.XTerrorShark or _G.XFishCrew or _G.XHauntedCrew
-                    or _G.XFishBoat or _G.XLeviathan
-                if not any then XStop("XSeaTick") end
+                if not XSeaAnyTarget() then
+                    XStop("XSeaTick")
+                    if not _G.XSeaFarm then XSeaStopMove() end
+                end
             end
         end
     })
@@ -6525,6 +7842,37 @@ end
 --  Sea Events
 --========================================================--
 local SeaTab = Window:MakeTab({"Sea Events", "sailboat"})
+
+SeaTab:AddSection("Status")
+
+local XSeaStatus = SeaTab:AddParagraph({Title = "Sea Farm", Desc = "Idle"})
+
+task.spawn(function()
+    while _G.__ExtrasGen == XGen do
+        pcall(function()
+            if not XAlive() then
+                XSeaStatus:SetDesc("Waiting for character...")
+            else
+                local parts = {}
+                local target, dist = XSeaNearest()
+                if target then
+                    parts[#parts + 1] = "Target: " .. target.Name .. " (" .. tostring(math.floor(dist or 0)) .. ")"
+                else
+                    parts[#parts + 1] = "Target: none"
+                end
+                local boat = XMyBoat()
+                parts[#parts + 1] = boat and ("Boat: " .. boat.Name) or "Boat: none"
+                if _G.XSeaFarm or XSeaAnyTarget() then
+                    parts[#parts + 1] = "Running"
+                else
+                    parts[#parts + 1] = "Idle"
+                end
+                XSeaStatus:SetDesc(table.concat(parts, "  |  "))
+            end
+        end)
+        task.wait(1)
+    end
+end)
 
 SeaTab:AddSection("Boat")
 
@@ -6624,36 +7972,16 @@ SeaTab:AddTextBox({
 
 local function XSeaFarmTick()
     if not XAlive() then return end
-
-    local boat = XMyBoat()
-    if not boat then
-        XTravel(XBoatDealerPos())
-        local hrp = XHRP()
-        if hrp and (hrp.Position - XBoatDealerPos()).Magnitude < 15 then
-            pcall(function() CommF:InvokeServer("BuyBoat", _G.XSelectedBoat or "Guardian") end)
-        end
-        return
-    end
-
-    local hum = GetHumanoid()
-    local seat = XBoatSeat(boat)
-    if hum and not hum.Sit and seat then
-        XTravel(seat.Position + Vector3.new(0, 2, 0))
-        return
-    end
-
-    -- Already seated: drive the boat instead of tweening the character
-    -- (tweening a seated character fights the vehicle physics).
-    if seat then
-        pcall(function()
-            seat.Throttle = 1
-            seat.Steer = 0
-        end)
-    end
+    -- While a wanted event is nearby the combat tick owns movement
+    -- (it unsits and hovers above the target). Only sail when idle.
+    if XSeaNearest() then return end
+    XSeaSail()
 end
 
 XToggle(SeaTab, "Auto Start Farm (Sail Out)", "XSeaFarm", XSeaFarmTick, 0.8,
-    "Buys/sits on a boat and sails to the event area")
+    "Buys/sits on a boat and sails to the event area", function()
+        if not XSeaAnyTarget() then XSeaStopMove() end
+    end)
 
 SeaTab:AddSection("Sea Event Targets")
 
@@ -6683,6 +8011,38 @@ end, 0.5)
 
 XSeaTargetToggle(SeaTab, "Auto Attack Leviathan", "XLeviathan")
 
+SeaTab:AddSection("Sea Gun Damage (Sea Beast / Ship Raid)")
+
+_G.XSeaGunRange = _G.XSeaGunRange or 600
+
+SeaTab:AddSlider({
+    Name = "Sea Gun Range",
+    Description = "How far the gun remote can hit sea events",
+    Default = 600,
+    Min = 100,
+    Max = 2000,
+    Callback = function(Value)
+        _G.XSeaGunRange = Value
+    end
+})
+
+XToggle(SeaTab, "Auto Gun Damage (Sea Beast / Ship Raid)", "XSeaGun",
+    function()
+        -- Fires the game's ShootGunEvent remote at sea beast / ship
+        -- parts. This is what allows a gun to damage events that are
+        -- normally immune to guns.
+        XSeaGunTick()
+    end, 0.2,
+    "Equips a gun and damages sea beasts, fish boats and ship raids that guns normally cannot hit",
+    function()
+        -- If gun mode was the last thing keeping the sea tick alive,
+        -- stop it too. Otherwise another target toggle still owns it.
+        if not XSeaAnyTarget() then
+            XStop("XSeaTick")
+            if not _G.XSeaFarm then XSeaStopMove() end
+        end
+    end)
+
 SeaTab:AddSection("Kitsune Island")
 
 XToggle(SeaTab, "Auto Find Kitsune Island", "XKitsuneFind", function()
@@ -6694,8 +8054,10 @@ XToggle(SeaTab, "Auto Find Kitsune Island", "XKitsuneFind", function()
         if pos then XTravel(pos + Vector3.new(0, 500, 0)) end
         return
     end
-    XSeaFarmTick()
-end, 0.8, "Sails until the Kitsune Island spawns, then tweens to it")
+    -- Always sail here (even if a sea event is nearby) so the island can
+    -- actually spawn.
+    XSeaSail()
+end, 0.8, "Sails until the Kitsune Island spawns, then tweens to it", XSeaStopMove)
 
 XToggle(SeaTab, "Auto Teleport to Shrine", "XKitsuneShrine", function()
     local map = Workspace:FindFirstChild("Map")
@@ -6736,6 +8098,13 @@ XToggle(SeaTab, "Auto Collect Azure Ember", "XKitsuneEmber", function()
 end, 0.4)
 
 XToggle(SeaTab, "Auto Trade Azure Ember", "XKitsuneTrade", function()
+    -- Only trade while the event island is actually up; otherwise the
+    -- remote spam is pointless.
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = origin and origin:FindFirstChild("Locations")
+    local island = locs and locs:FindFirstChild("Kitsune Island", true)
+    local map = Workspace:FindFirstChild("Map")
+    if not island and not (map and map:FindFirstChild("KitsuneIsland")) then return end
     local pray = XNetRemote("RF/KitsuneStatuePray")
     if pray then pcall(function() pray:InvokeServer() end) end
 end, 0.6)
@@ -6819,6 +8188,8 @@ XToggle(FishTab, "Auto Buy Bait", "XAutoBuyBait", function()
     end
 end, 2)
 
+local XFishWarnAt = 0
+
 local function XFishingTick()
     local char = GetCharacter()
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -6830,7 +8201,10 @@ local function XFishingTick()
         local bag = LocalPlayer:FindFirstChild("Backpack")
         local rod = bag and bag:FindFirstChild(rodName)
         if not rod then
-            XNotify("Auto Fish", "Please buy/equip: " .. rodName)
+            if os.clock() - XFishWarnAt > 10 then
+                XFishWarnAt = os.clock()
+                XNotify("Auto Fish", "Please buy/equip: " .. rodName)
+            end
             return
         end
         local hum = char:FindFirstChildOfClass("Humanoid")
@@ -6847,12 +8221,22 @@ local function XFishingTick()
     if state == "ReeledIn" or serverState == "ReeledIn" then
         local head = char:FindFirstChild("Head")
         local origin = head and head.Position or hrp.Position
-        local direction = hrp.CFrame.LookVector * 100
+        local direction = hrp.CFrame.LookVector * XFishingMaxDistance()
         local params = RaycastParams.new()
         pcall(function() params.FilterType = Enum.RaycastFilterType.Exclude end)
-        params.FilterDescendantsInstances = {char}
+        local ignore = {char}
+        local chars = Workspace:FindFirstChild("Characters")
+        if chars then ignore[#ignore + 1] = chars end
+        local enemies = Workspace:FindFirstChild("Enemies")
+        if enemies then ignore[#ignore + 1] = enemies end
+        params.FilterDescendantsInstances = ignore
         local result = Workspace:Raycast(origin, direction, params)
         local targetPos = result and result.Position or (origin + direction)
+        local waterY = XWaterHeightAt(targetPos)
+        if waterY and targetPos.Y < waterY then
+            -- Never aim the cast under the water surface.
+            targetPos = Vector3.new(targetPos.X, waterY, targetPos.Z)
+        end
         pcall(function()
             request:InvokeServer("StartCasting")
             task.wait(0.05)
@@ -6948,8 +8332,9 @@ local function XMirageParts()
 end
 
 local function XSailOut()
-    -- Same routine as the Sea Events "Auto Start Farm" toggle.
-    return XSeaFarmTick()
+    -- Buy/sit/sail regardless of whether "Auto Start Farm" is on, so the
+    -- Mirage and Prehistoric finder toggles can reach the event lane.
+    return XSeaSail()
 end
 
 MirageTab:AddSection("Mirage Island")
@@ -6967,7 +8352,7 @@ XToggle(MirageTab, "Auto Find Mirage Island", "XFindMirage", function()
         return
     end
     XSailOut()
-end, 0.8)
+end, 0.8, nil, XSeaStopMove)
 
 XToggle(MirageTab, "Auto Tween To Mirage Island", "XMirageTween", function()
     local _, loc = XMirageParts()
@@ -6976,11 +8361,16 @@ XToggle(MirageTab, "Auto Tween To Mirage Island", "XMirageTween", function()
 end, 0.5)
 
 XToggle(MirageTab, "Auto Tween To Highest Point", "XHighestMirage", function()
-    local mystic = XMirageParts()
-    if mystic then
-        local center = mystic:FindFirstChild("Center")
-        if center then XTravel(center.Position + Vector3.new(0, 400, 0)) end
+    local mystic, loc = XMirageParts()
+    local center = mystic and mystic:FindFirstChild("Center")
+    if center then
+        XTravel(center.Position + Vector3.new(0, 400, 0))
+        return
     end
+    -- Island location can be known before the MysticIsland model streams
+    -- in; still fly above it instead of doing nothing.
+    local pos = XLocPos(loc)
+    if pos then XTravel(pos + Vector3.new(0, 400, 0)) end
 end, 1)
 
 XToggle(MirageTab, "ESP Mirage Island", "XMirageESP", function()
@@ -7000,11 +8390,14 @@ XToggle(MirageTab, "ESP Mirage Island", "XMirageESP", function()
 end, 1)
 
 XToggle(MirageTab, "Auto Collect Mirage Chest", "XMirageChest", function()
-    local chest, dist = XNearestTagged("_ChestTagged", 5000)
-    if chest then
-        if not chest:GetAttribute("IsDisabled") then
-            XTravel(chest:GetPivot().Position)
-        end
+    local mystic = XMirageParts()
+    if not mystic then return end
+    local chests = mystic:FindFirstChild("Chests")
+    if not chests then return end
+    if not (chests:FindFirstChild("DiamondChest") or chests:FindFirstChild("FragChest")) then return end
+    local chest = XNearestTagged("_ChestTagged", 5000)
+    if chest and not chest:GetAttribute("IsDisabled") then
+        XTravel(chest:GetPivot().Position)
     end
 end, 0.3)
 
@@ -7044,17 +8437,37 @@ end, 0.8)
 
 MirageTab:AddSection("Temple of Time / Race V4")
 
+-- In Sea 3 the Temple can live in ReplicatedStorage.MapStash until it is
+-- loaded. Pull it into the map first, otherwise the tween walks into
+-- empty air and the Race V4 buttons appear to do nothing.
+local function XEnsureTemple()
+    local map = Workspace:FindFirstChild("Map")
+    if not map then return false end
+    if map:FindFirstChild("Temple of Time") then return true end
+    if GetWorld() < 3 then return false end
+    local stash = ReplicatedStorage:FindFirstChild("MapStash")
+    local temple = stash and stash:FindFirstChild("Temple of Time")
+    if temple then
+        pcall(function() temple.Parent = map end)
+        return true
+    end
+    return false
+end
+
 XButton(MirageTab, "Teleport to Temple of Time", function()
+    XEnsureTemple()
     XTravel(Vector3.new(28286.3555, 14895.3018, 102.6247))
 end)
 
 XButton(MirageTab, "Teleport to Ancient One", function()
+    XEnsureTemple()
     XTravel(Vector3.new(28286.3555, 14895.3018, 102.6247))
     task.wait(0.8)
     XTravel(Vector3.new(28981.5527, 14888.4268, -120.2458))
 end)
 
 XButton(MirageTab, "Teleport to Ancient Clock", function()
+    XEnsureTemple()
     XTravel(Vector3.new(28286.3555, 14895.3018, 102.6247))
     task.wait(0.8)
     XTravel(Vector3.new(29549, 15069, -88))
@@ -7071,6 +8484,7 @@ XButton(MirageTab, "Talk With Stone", function()
 end)
 
 XToggle(MirageTab, "Auto Pull Lever", "XPullLever", function()
+    XEnsureTemple()
     local map = Workspace:FindFirstChild("Map")
     local temple = map and map:FindFirstChild("Temple of Time")
     if not temple then return end
@@ -7100,6 +8514,7 @@ XToggle(MirageTab, "Auto Train V4", "XTrainV4", function()
 end, 0.6)
 
 XToggle(MirageTab, "Auto Teleport to Race Doors", "XRaceDoors", function()
+    XEnsureTemple()
     local data = LocalPlayer:FindFirstChild("Data")
     local race = data and data:FindFirstChild("Race")
     local name = race and tostring(race.Value) or ""
@@ -7127,20 +8542,32 @@ XToggle(MirageTab, "Auto Complete Trials", "XTrials", function()
         local ceiling = trial and trial:FindFirstChild("Ceiling")
         if ceiling then XTravel(ceiling.Position + Vector3.new(0, -20, 0)) end
     elseif name == "Fishman" then
+        -- Trial of Water only exists while the Fishman Trial map is loaded.
+        if not map:FindFirstChild("FishmanTrial") then return end
         local beasts = Workspace:FindFirstChild("SeaBeasts")
-        local origin = Workspace:FindFirstChild("_WorldOrigin")
-        local locs = origin and origin:FindFirstChild("Locations")
-        local trialLoc = locs and locs:FindFirstChild("Trial of Water")
-        if beasts and trialLoc then
+        local target
+        if beasts then
             for _, beast in ipairs(beasts:GetChildren()) do
-                local hrp = beast:FindFirstChild("HumanoidRootPart")
                 local health = beast:FindFirstChild("Health")
-                if hrp and health and health.Value > 0 and (hrp.Position - trialLoc.Position).Magnitude <= 1500 then
-                    XTravel(hrp.Position + Vector3.new(0, 300, 0))
-                    AttackTarget(beast)
+                if (not health or health.Value > 0) and XSeaTargetPos(beast) then
+                    target = beast
                     break
                 end
             end
+        end
+        if target then
+            local pos = XSeaTargetPos(target)
+            XTravel(pos + Vector3.new(0, 300, 0))
+            -- Sea beasts use a Health value, not always a Humanoid.
+            XSeaHit(target)
+            -- The reference trial uses every weapon skill regardless of
+            -- the Sea Farm skill picker.
+            XSeaUseSkills(target, XEverySkill)
+        else
+            -- Beasts have not spawned yet: hover above the trial water
+            -- like the reference script so they aggro toward us.
+            local plane = map:FindFirstChild("WaterBase-Plane")
+            if plane then XTravel(plane.Position + Vector3.new(0, 300, 0)) end
         end
     elseif name == "Cyborg" then
         local trial = map:FindFirstChild("CyborgTrial")
@@ -7322,11 +8749,20 @@ local function XPrehistoricIsland()
     return island, loc
 end
 
-XToggle(VolcanoTab, "Auto Find Prehistoric Island", "XPreFind", function()
+local function XPreFindTick()
     local island, loc = XPrehistoricIsland()
     if island then
+        -- Land on the safe head teleporter instead of dropping into the
+        -- volcano core (which is often under terrain / inside lava).
+        local head = island:FindFirstChild("HeadTeleport", true)
+            or island:FindFirstChild("Teleport_Head", true)
+            or island:FindFirstChild("Head", true)
+        if head and head:IsA("BasePart") then
+            XTravel(head.Position - head.CFrame.LookVector * 40 + Vector3.new(0, 20, 0))
+            return
+        end
         local core = island:FindFirstChild("Core")
-        if core then XTravel(core.Position + Vector3.new(0, 60, 0)) end
+        if core then XTravel(core.Position + Vector3.new(0, 80, 0)) end
         return
     end
     if loc then
@@ -7334,22 +8770,36 @@ XToggle(VolcanoTab, "Auto Find Prehistoric Island", "XPreFind", function()
         if pos then XTravel(pos + Vector3.new(0, 60, 0)) end
         return
     end
+    -- Island has not spawned yet: sail around until it does.
     XSailOut()
-end, 0.8)
+end
 
-XToggle(VolcanoTab, "Auto Start Prehistoric Event", "XPreStart", function()
+XToggle(VolcanoTab, "Auto Find Prehistoric Island", "XPreFind", XPreFindTick, 0.8, nil, XSeaStopMove)
+
+local function XPreStartTick()
     local island = XPrehistoricIsland()
     if not island then return end
     local core = island:FindFirstChild("Core")
     local activation = core and core:FindFirstChild("ActivationPrompt", true)
-    if activation then
-        XTravel(activation.Position)
-        FireProximityPrompt(activation:FindFirstChild("ProximityPrompt"))
-        XPress("E")
+    if not activation then return end
+    -- ActivationPrompt can be a part, a model, or the ProximityPrompt
+    -- itself depending on how the island spawned.
+    local prompt = activation:IsA("ProximityPrompt") and activation
+        or activation:FindFirstChildWhichIsA("ProximityPrompt", true)
+    local part = activation:IsA("BasePart") and activation
+        or (activation:IsA("ProximityPrompt") and activation.Parent)
+    if part and part:IsA("BasePart") then
+        XTravel(part.Position)
+    elseif prompt and prompt.Parent and prompt.Parent:IsA("BasePart") then
+        XTravel(prompt.Parent.Position)
     end
-end, 0.8)
+    if prompt then pcall(function() FireProximityPrompt(prompt) end) end
+    XPress("E")
+end
 
-XToggle(VolcanoTab, "Auto Patch (Remove Lava)", "XPreLava", function()
+XToggle(VolcanoTab, "Auto Start Prehistoric Event", "XPreStart", XPreStartTick, 0.8)
+
+local function XPreLavaTick()
     local island = XPrehistoricIsland()
     if not island then return end
 
@@ -7371,7 +8821,16 @@ XToggle(VolcanoTab, "Auto Patch (Remove Lava)", "XPreLava", function()
             pcall(function() obj.Parent:Destroy() end)
         end
     end
-end, 0.3)
+end
+
+XToggle(VolcanoTab, "Auto Patch (Remove Lava)", "XPreLava", XPreLavaTick, 0.3)
+
+_G.XPreSkills = _G.XPreSkills or {
+    Melee = {Z = false, X = false, C = false},
+    Sword = {Z = false, X = false},
+    ["Blox Fruit"] = {Z = false, X = false, C = false, V = false, F = false},
+    Gun = {Z = false, X = false},
+}
 
 XToggle(VolcanoTab, "Auto Kill Lava Golem", "XPreGolem", function()
     local golem = FindEnemyByName("Lava Golem")
@@ -7382,9 +8841,33 @@ XToggle(VolcanoTab, "Auto Kill Lava Golem", "XPreGolem", function()
             XTravel(root.Position + Vector3.new(0, 30, 0))
             if hum then pcall(function() hum:ChangeState(15) end) end
             AttackTarget(golem)
+            XSeaUseSkills(golem, _G.XPreSkills)
         end
     end
 end, 0.3)
+
+VolcanoTab:AddSection("Prehistoric Skill Selection")
+
+local function XPreSkillToggle(weapon, key)
+    VolcanoTab:AddToggle({
+        Name = "Prehistoric - " .. weapon .. " " .. key,
+        Default = _G.XPreSkills[weapon][key] == true,
+        Callback = function(Value)
+            _G.XPreSkills[weapon][key] = Value
+        end
+    })
+end
+
+for _, weapon in ipairs({"Melee", "Sword", "Blox Fruit", "Gun"}) do
+    local keys = (weapon == "Blox Fruit") and {"Z", "X", "C", "V", "F"}
+        or (weapon == "Melee") and {"Z", "X", "C"}
+        or {"Z", "X"}
+    for _, key in ipairs(keys) do
+        XPreSkillToggle(weapon, key)
+    end
+end
+
+VolcanoTab:AddSection("Prehistoric Collection")
 
 XToggle(VolcanoTab, "Auto Collect Dino Bones", "XDinoBones", function()
     for _, obj in ipairs(Workspace:GetChildren()) do
@@ -7427,6 +8910,17 @@ XToggle(VolcanoTab, "Auto Craft Volcanic Magnet", "XAutoMagnet", function()
     end
 end, 30)
 
+local function XCraftItem(name)
+    pcall(function() CommF:InvokeServer("CraftItem", "Craft", name) end)
+    XNotify("Crafting", "Attempted to craft " .. name)
+end
+
+XButton(VolcanoTab, "Craft Dragonheart", function() XCraftItem("Dragonheart") end)
+XButton(VolcanoTab, "Craft Dragonstorm", function() XCraftItem("Dragonstorm") end)
+XButton(VolcanoTab, "Craft Leviathan Crown", function() XCraftItem("LeviathanCrown") end)
+XButton(VolcanoTab, "Craft Leviathan Shield", function() XCraftItem("LeviathanShield") end)
+XButton(VolcanoTab, "Craft Leviathan Boat", function() XCraftItem("LeviathanBoat") end)
+
 VolcanoTab:AddSection("Drago Trials")
 
 local function XDragonQuest(cmd)
@@ -7441,15 +8935,38 @@ XToggle(VolcanoTab, "Tween To Upgrade Drago Trial", "XUPGDrago", function()
     XDragonQuest("Upgrade")
 end, 1.5)
 
-XToggle(VolcanoTab, "Auto Drago (V1) - Dragon Egg", "XDragoV1", XDragonEggTick, 0.6)
+XToggle(VolcanoTab, "Auto Drago (V1) - Dragon Egg", "XDragoV1", function()
+    -- The reference keeps Prehis_Find / Prehis_Skills / Prehis_DE on until
+    -- a Dragon Egg is obtained. Reuse the same three helpers so V1 can
+    -- find the island, clear the lava and collect the egg on its own.
+    XPreFindTick()
+    XPreLavaTick()
+    XDragonEggTick()
+end, 0.6, nil, XSeaStopMove)
 
 XToggle(VolcanoTab, "Auto Drago (V2) - Fire Flowers", "XDragoV2", function()
     local flowers = Workspace:FindFirstChild("FireFlowers")
     if flowers then
         for _, flower in ipairs(flowers:GetChildren()) do
             if flower:IsA("Model") and flower.PrimaryPart then
-                XTravel(flower.PrimaryPart.Position)
-                XPress("E")
+                local hrp = XHRP()
+                local dist = hrp and (flower.PrimaryPart.Position - hrp.Position).Magnitude or math.huge
+                if dist > 100 then
+                    XTravel(flower.PrimaryPart.Position)
+                    return
+                end
+                -- The game uses a held "E" interaction here, so a quick
+                -- tap does nothing. Prefer the prompt when one exists.
+                local prompt = flower:FindFirstChildWhichIsA("ProximityPrompt", true)
+                if prompt then
+                    FireProximityPrompt(prompt)
+                else
+                    pcall(function()
+                        XVIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                        task.wait(1.2)
+                        XVIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                    end)
+                end
                 return
             end
         end
@@ -7463,6 +8980,8 @@ XToggle(VolcanoTab, "Auto Drago (V2) - Fire Flowers", "XDragoV2", function()
     end
 end, 0.8)
 
+local XV3FarmBefore = false
+
 VolcanoTab:AddToggle({
     Name = "Auto Drago (V3) - Sea Events",
     Description = "Sails out and farms Terror Sharks / sea events",
@@ -7470,15 +8989,22 @@ VolcanoTab:AddToggle({
     Callback = function(Value)
         _G.XDragoV3 = Value
         if Value then
+            XV3FarmBefore = _G.XSeaFarm == true
             _G.XSeaFarm = true
             _G.XTerrorShark = true
             XStart("XSeaFarm", 0.8, XSeaFarmTick)
             XStart("XSeaTick", 0.3, XSeaTick)
         else
-            _G.XSeaFarm = false
+            -- Do not silently turn off a farm the user had enabled before
+            -- Drago V3 was switched on.
+            _G.XSeaFarm = XV3FarmBefore
+            XV3FarmBefore = false
             _G.XTerrorShark = false
-            XStop("XSeaFarm")
-            XStop("XSeaTick")
+            if not _G.XSeaFarm then XStop("XSeaFarm") end
+            if not XSeaAnyTarget() then
+                XStop("XSeaTick")
+                XSeaStopMove()
+            end
         end
     end
 })
@@ -7560,6 +9086,23 @@ local function XDragonHunterTick()
     if not remote then return end
 
     local ok, result = pcall(function() return remote:InvokeServer({Context = "Check"}) end)
+    -- When the objective is done the game shows "Head back to the Dojo"
+    -- and waiting by the mob spawn never turns the quest in.
+    local function backToDojo()
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local notes = pg and pg:FindFirstChild("Notifications")
+        if not notes then return false end
+        for _, note in ipairs(notes:GetChildren()) do
+            if string.find(string.lower(tostring(note.Text or "")), "head back to the dojo") then
+                return true
+            end
+        end
+        return false
+    end
+    if backToDojo() then
+        XTravel(Vector3.new(5813, 1208, 884))
+        return
+    end
     if ok and result and result.Text then
         if string.find(result.Text, "Defeat") then
             local mobName
@@ -7587,18 +9130,47 @@ local function XDragonHunterTick()
             local bamboo = islandModel and islandModel:FindFirstChild("Meshes/bambootree", true)
             if bamboo then
                 XTravel(bamboo.Position + Vector3.new(4, 0, 0))
-                pcall(function() AttackTarget(bamboo) end)
+                -- Bamboo is a MeshPart, not an NPC: AttackTarget() cannot
+                -- hit it, so use the direct RegisterHit path instead.
+                XSeaHit(bamboo)
+                XSeaUseSkills(bamboo, XSkillsAny(_G.XPreSkills) and _G.XPreSkills or XEverySkill)
                 return
+            end
+            -- Bamboo is not streamed in yet: go to the waterfall instead of
+            -- the Dojo so the island model can load.
+            if waterfall then
+                local okPivot, pivot = pcall(function() return waterfall:GetPivot() end)
+                if okPivot and pivot then
+                    XTravel(pivot.Position + Vector3.new(0, 20, 0))
+                    return
+                end
             end
         end
     end
     XTravel(Vector3.new(5813, 1208, 884))
 end
 
-XToggle(VolcanoTab, "Auto Dojo Trainer (Complete Quests)", "XDojoTrain", function()
+local function XDojoTrainTick()
+    local remote = XNetRemote("RF/DragonHunter")
+    local hasQuest = false
+    if remote then
+        local ok, result = pcall(function() return remote:InvokeServer({Context = "Check"}) end)
+        if ok and result and result.Text
+            and (string.find(result.Text, "Defeat") or string.find(result.Text, "Destroy")) then
+            hasQuest = true
+        end
+    end
+    if hasQuest then
+        -- Already on a Dojo quest: let the hunter logic fight / break bamboo.
+        XDragonHunterTick()
+        return
+    end
+    -- No active quest: return to the Dragon Wizard and (re)start the chain.
     XTravel(Vector3.new(5814.4272, 1208.3268, 884.5786))
     XDragonQuest("Start")
-end, 1.5)
+end
+
+XToggle(VolcanoTab, "Auto Dojo Trainer (Complete Quests)", "XDojoTrain", XDojoTrainTick, 1.5)
 
 XToggle(VolcanoTab, "Auto Dragon Hunter (Hydra/Venomous)", "XDragonHunter", XDragonHunterTick, 0.8)
 
@@ -9051,3 +10623,11 @@ task.spawn(function()
         pcall(AuraAttackLoop)
     end
 end)
+
+-- Everything is built: fade the loader away and slide the hub in.
+task.delay(0.45, function()
+    pcall(VioletFinishLoading)
+    task.wait(0.12)
+    pcall(function() VioletSetHubOpen(true) end)
+end)
+print("[VioletHub] Loaded. Press RightCtrl or the V button to show/hide the menu.")
