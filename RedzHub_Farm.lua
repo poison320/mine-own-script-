@@ -215,253 +215,6 @@ local redzlib = loadstring(libSource)()
 pcall(function() redzlib:SetTheme(_G.VioletHub.Theme) end)
 print("[VioletHub] UI library ready.")
 
---========================================================--
---  Violet Hub loading screen
---  Created before the menu is built so the player never sees
---  a half-finished UI. TweenService keeps animating even while
---  the (synchronous) feature build is running.
---========================================================--
-local VioletLoaderGui, VioletLoaderParts
-local VioletLoadingDone = false
-
-local function VioletCreateLoader()
-    local TS = game:GetService("TweenService")
-    local PlayersService = game:GetService("Players")
-    local Core = game:GetService("CoreGui")
-    local parent = Core
-    if not pcall(function() return Core.Parent end) then
-        parent = PlayersService.LocalPlayer:WaitForChild("PlayerGui")
-    end
-
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "VioletHubLoader"
-    gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 1000000
-    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    local parentOk = pcall(function() gui.Parent = parent end)
-    if not parentOk then
-        local plr = PlayersService.LocalPlayer
-        gui.Parent = plr and plr:FindFirstChild("PlayerGui")
-    end
-
-    local backdrop = Instance.new("Frame")
-    backdrop.Name = "Backdrop"
-    backdrop.Size = UDim2.fromScale(1, 1)
-    backdrop.BackgroundColor3 = Color3.fromRGB(9, 5, 16)
-    backdrop.BorderSizePixel = 0
-    backdrop.Parent = gui
-
-    local backdropGrad = Instance.new("UIGradient")
-    backdropGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 7, 36)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(46, 16, 82)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(9, 5, 16)),
-    })
-    backdropGrad.Parent = backdrop
-    TS:Create(backdropGrad, TweenInfo.new(7, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), {
-        Rotation = 360,
-    }):Play()
-
-    local glow = Instance.new("Frame")
-    glow.Name = "Glow"
-    glow.Size = UDim2.fromOffset(420, 420)
-    glow.Position = UDim2.fromScale(0.5, 0.5)
-    glow.AnchorPoint = Vector2.new(0.5, 0.5)
-    glow.BackgroundColor3 = _G.VioletAccent
-    glow.BackgroundTransparency = 0.86
-    glow.BorderSizePixel = 0
-    glow.Parent = gui
-    local glowCorner = Instance.new("UICorner")
-    glowCorner.CornerRadius = UDim.new(1, 0)
-    glowCorner.Parent = glow
-    TS:Create(glow, TweenInfo.new(2.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
-        Size = UDim2.fromOffset(540, 540),
-        BackgroundTransparency = 0.72,
-    }):Play()
-
-    local logo = Instance.new("Frame")
-    logo.Name = "Logo"
-    logo.Size = UDim2.fromOffset(98, 98)
-    logo.Position = UDim2.fromScale(0.5, 0.40)
-    logo.AnchorPoint = Vector2.new(0.5, 0.5)
-    logo.BackgroundColor3 = _G.VioletAccent
-    logo.BorderSizePixel = 0
-    logo.Parent = gui
-    local logoCorner = Instance.new("UICorner")
-    logoCorner.CornerRadius = UDim.new(0, 23)
-    logoCorner.Parent = logo
-    local logoGrad = Instance.new("UIGradient")
-    logoGrad.Rotation = 90
-    logoGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(184, 136, 255)),
-        ColorSequenceKeypoint.new(1, _G.VioletAccent2),
-    })
-    logoGrad.Parent = logo
-    local logoStroke = Instance.new("UIStroke")
-    logoStroke.Color = Color3.fromRGB(214, 188, 255)
-    logoStroke.Transparency = 0.55
-    logoStroke.Thickness = 1.5
-    logoStroke.Parent = logo
-    local logoScale = Instance.new("UIScale")
-    logoScale.Parent = logo
-    TS:Create(logoScale, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
-        Scale = 1.08,
-    }):Play()
-    local v = Instance.new("TextLabel")
-    v.Size = UDim2.fromScale(1, 1)
-    v.BackgroundTransparency = 1
-    v.Text = "V"
-    v.TextColor3 = Color3.fromRGB(255, 255, 255)
-    v.Font = Enum.Font.GothamBlack
-    v.TextSize = 60
-    v.Parent = logo
-
-    local title = Instance.new("TextLabel")
-    title.Name = "Title"
-    title.Size = UDim2.new(1, 0, 0, 42)
-    title.Position = UDim2.fromScale(0, 0.545)
-    title.BackgroundTransparency = 1
-    title.Text = "VIOLET HUB"
-    title.Font = Enum.Font.GothamBlack
-    title.TextSize = 30
-    title.TextColor3 = Color3.fromRGB(246, 240, 255)
-    title.Parent = gui
-    local titleGrad = Instance.new("UIGradient")
-    titleGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(205, 176, 255)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(176, 128, 255)),
-    })
-    titleGrad.Parent = title
-
-    local sub = Instance.new("TextLabel")
-    sub.Name = "Sub"
-    sub.Size = UDim2.new(1, 0, 0, 20)
-    sub.Position = UDim2.fromScale(0, 0.615)
-    sub.BackgroundTransparency = 1
-    sub.Text = "Loading your experience..."
-    sub.Font = Enum.Font.GothamMedium
-    sub.TextSize = 12
-    sub.TextColor3 = Color3.fromRGB(192, 172, 222)
-    sub.Parent = gui
-
-    local barBg = Instance.new("Frame")
-    barBg.Name = "Bar"
-    barBg.Size = UDim2.fromOffset(250, 6)
-    barBg.Position = UDim2.fromScale(0.5, 0.695)
-    barBg.AnchorPoint = Vector2.new(0.5, 0.5)
-    barBg.BackgroundColor3 = Color3.fromRGB(42, 25, 64)
-    barBg.BorderSizePixel = 0
-    barBg.Parent = gui
-    local barCorner = Instance.new("UICorner")
-    barCorner.CornerRadius = UDim.new(1, 0)
-    barCorner.Parent = barBg
-
-    local fill = Instance.new("Frame")
-    fill.Name = "Fill"
-    fill.Size = UDim2.fromScale(0, 1)
-    fill.BackgroundColor3 = _G.VioletAccent
-    fill.BorderSizePixel = 0
-    fill.Parent = barBg
-    local fillCorner = Instance.new("UICorner")
-    fillCorner.CornerRadius = UDim.new(1, 0)
-    fillCorner.Parent = fill
-    local fillGrad = Instance.new("UIGradient")
-    fillGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(120, 60, 240)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(206, 160, 255)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 60, 240)),
-    })
-    fillGrad.Parent = fill
-    TS:Create(fill, TweenInfo.new(2.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-        Size = UDim2.fromScale(0.96, 1),
-    }):Play()
-
-    local percent = Instance.new("TextLabel")
-    percent.Name = "Percent"
-    percent.Size = UDim2.new(1, 0, 0, 16)
-    percent.Position = UDim2.fromScale(0, 0.735)
-    percent.BackgroundTransparency = 1
-    percent.Text = "Connecting..."
-    percent.Font = Enum.Font.Gotham
-    percent.TextSize = 10
-    percent.TextColor3 = Color3.fromRGB(152, 132, 182)
-    percent.Parent = gui
-
-    VioletLoaderGui = gui
-    VioletLoaderParts = {
-        backdrop = backdrop,
-        glow = glow,
-        logo = logo,
-        title = title,
-        sub = sub,
-        bar = barBg,
-        fill = fill,
-        percent = percent,
-    }
-
-    task.spawn(function()
-        local progress = 0
-        while gui.Parent and not VioletLoadingDone and progress < 96 do
-            progress = math.min(96, progress + math.random(2, 7))
-            if percent.Parent then
-                percent.Text = ("Preparing modules... %d%%"):format(progress)
-            end
-            task.wait(math.random(8, 16) / 100)
-        end
-    end)
-end
-
-local function VioletFinishLoading()
-    if VioletLoadingDone then return end
-    VioletLoadingDone = true
-    local gui = VioletLoaderGui
-    if not gui or not gui.Parent then return end
-    local TS = game:GetService("TweenService")
-
-    if VioletLoaderParts and VioletLoaderParts.fill then
-        pcall(function()
-            TS:Create(VioletLoaderParts.fill, TweenInfo.new(0.35, Enum.EasingStyle.Quad), {
-                Size = UDim2.fromScale(1, 1),
-            }):Play()
-        end)
-    end
-    if VioletLoaderParts and VioletLoaderParts.percent then
-        VioletLoaderParts.percent.Text = "Ready."
-    end
-    task.wait(0.3)
-
-    for _, obj in ipairs(gui:GetDescendants()) do
-        if obj:IsA("GuiObject") then
-            local goal = { BackgroundTransparency = 1 }
-            if obj:IsA("TextLabel") or obj:IsA("TextButton") then
-                goal.TextTransparency = 1
-            end
-            if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
-                goal.ImageTransparency = 1
-            end
-            pcall(function()
-                TS:Create(obj, TweenInfo.new(0.55, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), goal):Play()
-            end)
-        elseif obj:IsA("UIStroke") then
-            pcall(function()
-                TS:Create(obj, TweenInfo.new(0.55), { Transparency = 1 }):Play()
-            end)
-        end
-    end
-    task.wait(0.62)
-    if gui then gui:Destroy() end
-    VioletLoaderGui, VioletLoaderParts = nil, nil
-end
-
-VioletCreateLoader()
--- Safety net: if a feature errors while the menu is being built, do not
--- leave the player staring at the loading screen forever.
-task.delay(30, function()
-    pcall(VioletFinishLoading)
-end)
-
 local Window = redzlib:MakeWindow({
     Title = _G.VioletHub.Name,
     SubTitle = _G.VioletHub.SubTitle,
@@ -504,9 +257,16 @@ local VioletMainFrame = VioletHubGui and VioletHubGui:FindFirstChild("Hub")
 local VioletHubScale = VioletHubGui and VioletHubGui:FindFirstChild("Scale")
 local VioletBaseScale = (VioletHubScale and VioletHubScale.Scale) or 1
 if VioletBaseScale <= 0 then VioletBaseScale = 1 end
+-- UI Scale slider (1-5) maps onto this multiplier so the open / close
+-- animations keep the chosen size instead of resetting it.
+local function VioletScaleTarget()
+    local n = tonumber(_G.VioletUIScale) or 1
+    -- 1 = normal size, 5 = 160% (keeps the default layout untouched).
+    return VioletBaseScale * (1 + (n - 1) * 0.15)
+end
 if VioletHubScale then
-    -- start slightly small; the loading screen hides this until we open.
-    pcall(function() VioletHubScale.Scale = VioletBaseScale * 0.9 end)
+    -- no intro animation: the hub starts at its final size.
+    pcall(function() VioletHubScale.Scale = VioletScaleTarget() end)
 end
 
 local VioletHubOpen = true
@@ -525,15 +285,16 @@ local function VioletSetHubOpen(open, instant)
         if VioletMainFrame then
             VioletMainFrame.Visible = true
         end
+        local target = VioletScaleTarget()
         if scale then
-            scale.Scale = instant and VioletBaseScale or (VioletBaseScale * 0.9)
-            VioletTS:Create(scale, ti, { Scale = VioletBaseScale }):Play()
+            scale.Scale = instant and target or (target * 0.9)
+            VioletTS:Create(scale, ti, { Scale = target }):Play()
         end
         VioletHubOpen = true
     else
         if scale then
             VioletTS:Create(scale, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
-                Scale = VioletBaseScale * 0.88,
+                Scale = VioletScaleTarget() * 0.88,
             }):Play()
         end
         if not instant then
@@ -985,7 +746,773 @@ if VioletHubGui then
     end)
 end
 
-local FarmTab = Window:MakeTab({"Farm", "swords"})
+--========================================================--
+--  Violet Hub tab layout (matches the requested design)
+--  1 Discord | 2 Farm | 3 Quests | 4 Fruit | 5 Fishing
+--  6 Status | 7 PvP | 8 Stats | 9 Travel | 10 Visual
+--  11 Shop | 12 Misc | + Sea / Raid / Island / Race
+--========================================================--
+local VT = {}
+_G.__VioletTabs = VT
+
+local function VioletDetectSea()
+    local pid = game.PlaceId
+    if pid == 4442272183 or pid == 79091703265657 then return 2 end
+    if pid == 7449423635 or pid == 100117331123089 then return 3 end
+    return 1
+end
+local VioletWorld = VioletDetectSea()
+
+VT.Discord = Window:MakeTab({"Discord", "messagecircle"})
+VT.Farm    = Window:MakeTab({"Farm", "swords"})
+VT.Quests  = Window:MakeTab({"Quests", "scroll"})
+VT.Fruit   = Window:MakeTab({"Fruit", "apple"})
+VT.Fishing = Window:MakeTab({"Fishing", "waves"})
+VT.Status  = Window:MakeTab({"Status", "activity"})
+VT.PvP     = Window:MakeTab({"PvP", "crosshair"})
+VT.Stats   = Window:MakeTab({"Stats", "barchart"})
+VT.Travel  = Window:MakeTab({"Travel", "globe"})
+VT.Visual  = Window:MakeTab({"Visual", "eye"})
+VT.Shop    = Window:MakeTab({"Shop", "shoppingcart"})
+VT.Misc    = Window:MakeTab({"Misc", "settings"})
+VT.Sea     = (VioletWorld >= 2) and Window:MakeTab({"Sea", "sailboat"}) or VT.Misc
+VT.Raid    = (VioletWorld == 2) and Window:MakeTab({"Raid", "skull"}) or VT.Fruit
+VT.Island  = (VioletWorld == 3) and Window:MakeTab({"Island", "map"}) or VT.Quests
+VT.Race    = (VioletWorld == 3) and Window:MakeTab({"Race", "flag"}) or VT.Quests
+
+--========================================================--
+--  SPEC LAYOUT ENGINE
+--  Keeps only the controls from the requested design, in the
+--  exact order, and drops every feature that is not listed.
+--========================================================--
+local VioletSpecWorld = VioletWorld
+
+local function VS(n) return {kind = "section", name = n} end
+local function VId(id, item) item.id = id return item end
+local function VTog(name, alias, desc, default)
+    return {kind = "toggle", name = name, alias = alias, desc = desc, default = default}
+end
+local function VSlider(name, alias, desc, default, min, max)
+    return {kind = "slider", name = name, alias = alias, desc = desc,
+        default = default, min = min, max = max}
+end
+local function VDrop(name, alias, desc, default, options)
+    return {kind = "dropdown", name = name, alias = alias, desc = desc,
+        default = default, options = options}
+end
+local function VBtn(name, alias, desc)
+    return {kind = "button", name = name, alias = alias, desc = desc}
+end
+local function VText(name, alias, desc, default)
+    return {kind = "textbox", name = name, alias = alias, desc = desc, default = default}
+end
+local function VPara(name, alias)
+    return {kind = "paragraph", name = name, alias = alias}
+end
+
+local function VFarm(w)
+    local list = {
+        VS("Components"),
+        VTog("Select Tool", {"Select Weapon"}, "Choose your farming weapon"),
+        VSlider("UI Scale", nil, "Resize the whole Violet Hub window", 1, 1, 5),
+        VS("Farm"),
+        VTog("Auto Farm Level"),
+        VTog("Auto Farm Nearest"),
+    }
+    if w == 2 then
+        list[#list + 1] = VTog("Auto Factory", {"Auto Factory Raid"})
+        list[#list + 1] = VS("Ectoplasm")
+        list[#list + 1] = VTog("Auto Farm Ectoplasm")
+        list[#list + 1] = VTog("Auto Accept Quest While Farming Ectoplasm")
+    elseif w == 3 then
+        list[#list + 1] = VTog("Auto Pirate Raid")
+        list[#list + 1] = VS("Bones")
+        list[#list + 1] = VTog("Auto Farm Bones")
+        list[#list + 1] = VTog("Auto Soul Reaper")
+        list[#list + 1] = VTog("Auto Trade Bones", {"Trade Bone"})
+        list[#list + 1] = VTog("Auto Try Luck")
+        list[#list + 1] = VTog("Auto Pray")
+    end
+    local common = {
+        VS("Chest"),
+        VTog("Auto Collect All Chest", {"Auto Collect Chest"}),
+        VTog("Stop When Get Items", nil, nil, true),
+        VS("Bosses"),
+        VBtn("Update Boss List", {"Refresh Boss List"}),
+        VDrop("Boss List", {"Select Boss"}),
+        VTog("Auto Kill Boss Selected", {"Auto Farm Selected Boss"}),
+        VTog("Auto Farm All Bosses"),
+        VTog("Take Boss Quest", nil, nil, true),
+        VS("Material"),
+        VDrop("Material List"),
+        VTog("Auto Farm Material Selected"),
+        VS("Mastery"),
+        VSlider("Select Enemy Health %", {"Enemy Health %"}, nil, 1, 1, 100),
+        VId("Mastery Tool", VDrop("Select Tool", {"Select Mastery Weapon"})),
+        VDrop("Select Skills"),
+        VTog("Auto Farm Mastery"),
+        VTog("Auto Farm Sword Mastery", {"Auto Farm Mastery All Sword"}),
+        VTog("Auto Farm Gun Mastery"),
+    }
+    for _, item in ipairs(common) do list[#list + 1] = item end
+    return list
+end
+
+local function VQuests(w)
+    if w == 1 then
+        return {
+            VS("Second Sea"),
+            VTog("Auto Second Sea", {"Auto Quest Sea 2"}),
+            VS("Swords"),
+            VTog("Auto Unlock Saber", {"Auto Saber Quest"}),
+            VTog("Auto Pole V1", {"Auto Pole V2 [Beta]"}),
+            VTog("Auto Bisento V2"),
+            VTog("Auto Saw Sword"),
+            VS("Observation"),
+            VTog("Auto Farm Observation"),
+            VS("Setting"),
+            VTog("Auto Teleport Sea 2"),
+            VS("Berries"),
+            VTog("Auto Collect Berries", {"Auto Collect Berry"}),
+        }
+    elseif w == 2 then
+        return {
+            VS("Third Sea"),
+            VTog("Auto Third Sea", {"Auto Quest Sea 3"}),
+            VTog("Auto Kill Don Swan", {"Auto Swan Glasses"}),
+            VS("Observation"),
+            VTog("Auto Farm Observation"),
+            VS("Setting"),
+            VTog("Auto Teleport Sea 3"),
+            VS("Berries"),
+            VTog("Auto Collect Berries", {"Auto Collect Berry"}),
+            VS("Law"),
+            VTog("Auto Kill Law"),
+            VS("Bosses"),
+            VTog("Auto Kill Cursed Captain", {"Auto Midnight Blade"}),
+            VTog("Auto Kill Darkbeard"),
+            VS("Sword"),
+            VTog("Auto Buy Sword for True Triple Katana"),
+            VTog("Auto Rengoku", {"Auto Rengoku Sword"}),
+            VS("Race"),
+            VTog("Auto Race V2"),
+            VTog("Auto Race V3"),
+            VTog("Auto Ghoul"),
+            VTog("Auto Cyborg"),
+            VS("Bartilo"),
+            VTog("Auto Bartilo Quest"),
+            VS("Haki"),
+            VTog("AUTO Barista Cousin", {"Teleport Barista Haki"}),
+        }
+    end
+    return {
+        VS("Observation"),
+        VTog("Auto Farm Observation"),
+        VS("Berries"),
+        VTog("Auto Collect Berries", {"Auto Collect Berry"}),
+        VS("Haki"),
+        VTog("AUTO Barista Cousin", {"Teleport Barista Haki"}),
+        VS("Dragon Dojo"),
+        VTog("Auto Dojo Trainer Quest", {"Auto Dojo Trainer (Complete Quests)"}),
+        VTog("Auto Dragon Hunter Quest", {"Auto Dragon Hunter (Hydra/Venomous)"}),
+        VTog("Auto Draco V2 and V3 Quest"),
+        VS("Shark Man Karate"),
+        VTog("Auto Slap Battle"),
+        VS("Farm"),
+        VTog("Auto Elite Hunter", {"Auto Elite Quest"}),
+        VTog("Auto Rip Indra"),
+        VTog("Auto Dough King"),
+        VTog("Auto Cake Prince"),
+        VTog("Auto Tyrant of the Skies"),
+        VS("Quest Settings"),
+        VTog("Auto Accept Quest - Dough King"),
+        VTog("Auto Accept Quest - Cake Prince"),
+        VTog("Auto Accept Quest - Tyrant of Skies"),
+        VTog("Auto Accept Quest - Bone"),
+        VS("Melee"),
+        VTog("Auto Eclaw Puzzle"),
+        VS("Sword"),
+        VTog("Auto Collect Yama", {"Auto Yama Sword"}),
+        VTog("Auto Collect Tushita", {"Auto Tushita Sword"}),
+        VTog("Auto Cursed Dual Katana", {"Auto Kill Cursed Skeleton Boss"}),
+        VS("Gun"),
+        VTog("Auto Soul Guitar", {"Auto Skull Guitar (Progress)"}),
+        VS("Quest"),
+        VTog("Auto Pull Lever Fully"),
+        VTog("Auto Citizen Quest"),
+        VTog("Auto Ken V2", {"Auto Observation V2"}),
+        VTog("Auto Rainbow Haki"),
+    }
+end
+
+local function VFruit(w)
+    local list = {
+        VS("Fruit Shop"),
+        VDrop("Select Normal Fruit", {"Select Fruit to Buy"}),
+        VDrop("Select Advance Fruit"),
+        VTog("Auto Buy Fruit Stock", {"Auto Buy Fruit (Shop Sniper)"}),
+        VTog("Auto Buy Advance Fruit Stock"),
+        VS("Fruits"),
+        VTog("Auto Store Fruit"),
+        VTog("Auto Collect Fruit"),
+        VTog("Auto Random Fruit"),
+        VS("Notifications"),
+        VSlider("Notification Time", nil, "Seconds the fruit notification stays on screen", 8, 1, 15),
+        VTog("Notify When Fruit Spawn", {"Fruit Spawn Notifications"}),
+    }
+    list[#list + 1] = VS("Raid")
+    if w == 1 then
+        list[#list + 1] = VPara("Only available in Sea 2 and Sea 3")
+    end
+    if w == 3 then
+        list[#list + 1] = VDrop("Select Chip", {"Select Chip"})
+        list[#list + 1] = VDrop("Select Fruit for Unstore")
+        list[#list + 1] = VTog("Auto Farm Raid", {"Auto Farm Raid"})
+        list[#list + 1] = VTog("Auto Buy Chip", {"Auto Buy Chip (Beli)"})
+        list[#list + 1] = VTog("Auto Unstore Selected Fruit")
+    end
+    return list
+end
+
+local function VFishing()
+    return {
+        VS("Fishing"),
+        VTog("Auto Fish", {"Auto Fishing"}),
+        VTog("Auto Catch Chest"),
+        VS("Quest"),
+        VTog("Auto Accept / Auto Claim Quest", {"Auto Quest Fishing"}),
+        VTog("Auto Skip Angler Quest"),
+        VS("Selling"),
+        VTog("Auto Sell Fish"),
+        VS("Bait"),
+        VDrop("Auto Select Bait", {"Select Bait"}),
+        VTog("Auto Buy Bait"),
+    }
+end
+
+local function VStatus()
+    return {
+        VS("Status"),
+        VPara("Server Uptime"),
+        VPara("Devil Fruit Spawn"),
+        VPara("Berries Spawned"),
+        VPara("Farm Status"),
+        VPara("Private Server"),
+    }
+end
+
+local function VPvP()
+    return {
+        VS("Aimbot"),
+        VTog("Aimbot Nearest", {"Aimbot Nearest (Spec)"}),
+        VTog("Ignore Mobs", nil, nil, true),
+        VTog("Ignore Player", {"Ignore Players"}),
+        VS("Local Player"),
+        VSlider("Walkspeed", nil, nil, 30, 1, 400),
+        VTog("Change Speed", {"Set WalkSpeed"}),
+        VSlider("Select Jump Power", nil, nil, 50, 50, 500),
+        VTog("Change Jump Power", {"Set JumpPower"}),
+        VSlider("Select Dash Speed", {"Dash Speed"}, nil, 120, 1, 500),
+        VTog("Change Dash Speed"),
+        VTog("Infinite Jump"),
+        VS("Title"),
+        VText("Input Title Name", {"Title Name"}),
+        VTog("Auto Change Title"),
+        VBtn("Change Title Name"),
+        VS("Player"),
+        VDrop("Select Player", {"Select Players"}),
+        VBtn("Update Dropdown", {"Refresh Player List"}),
+        VTog("Teleport to Player"),
+        VTog("No Stun When Using Skill"),
+        VTog("Spectate Selected Player", {"Spectate Choose Players"}),
+        VS("Ability"),
+        VTog("Inv Observation Range", {"Instance Observation Range [INF]"}),
+    }
+end
+
+local function VStats()
+    return {
+        VSlider("Points Amount", {"Stats Value"}, nil, 1, 1, 100),
+        VTog("Auto Stats"),
+        VS("Select Stats"),
+        VTog("Blox Fruit", {"Auto Blox Fruit"}),
+        VTog("Melee", {"Auto Melee"}),
+        VTog("Gun", {"Auto Gun"}),
+        VTog("Sword", {"Auto Sword"}),
+        VTog("Defence", {"Auto Defense"}),
+    }
+end
+
+local function VTravel()
+    return {
+        VS("Travel"),
+        VBtn("Travel Sea 1", {"Teleport Sea 1"}),
+        VBtn("Travel Sea 2", {"Teleport Sea 2"}),
+        VBtn("Travel Sea 3", {"Teleport Sea 3"}),
+        VBtn("Travel Dungeons Hub"),
+        VS("Islands"),
+        VDrop("Select Island", {"Select Travelling"}),
+        VTog("Travel Island", {"Auto Travel"}),
+        VS("NPCs"),
+        VDrop("Select NPC", {"Select NPCs"}),
+        VTog("Select NPC", {"Auto Tween to NPCs"}),
+    }
+end
+
+local function VVisual()
+    return {
+        VS("ESP"),
+        VTog("ESP Fruit"),
+        VTog("ESP Players", {"ESP Player"}),
+        VTog("ESP Island"),
+        VTog("ESP Chest"),
+        VTog("ESP Berries", {"ESP Berry"}),
+    }
+end
+
+local function VMisc()
+    return {
+        VS("Settings"),
+        VDrop("Farm Mode", {"Farm Method"}),
+        VSlider("Farm Distance", {"Hover Height"}, nil, 20, 1, 55),
+        VSlider("Tween Speed", nil, nil, 220, 1, 500),
+        VSlider("Bring Mob Distance", nil, nil, 150, 1, 300),
+        VTog("Bring Mobs While Farming", {"Bring Mobs"}, nil, true),
+        VTog("Auto Ken"),
+        VTog("Auto Haki", {"Auto Active Haki"}, nil, true),
+        VTog("Fast Attack", nil, nil, true),
+        VS("Codes"),
+        VTog("Auto Redeem Codes"),
+        VBtn("Auto Redeem", {"Redeem All Codes"}),
+        VS("Server"),
+        VBtn("Server Hop", {"Hop Server"}),
+        VBtn("Rejoin", {"Rejoin Server"}),
+        VS("Config"),
+        VTog("Auto Execute"),
+        VTog("Auto Rejoin If Disconnected"),
+        VS("Cheat Bypass"),
+        VTog("Auto Leave When Admin Joins", {"Auto Hop khi Admin Join"}),
+        VTog("Auto Rejoin Every 30 Min"),
+        VS("Teams"),
+        VBtn("Join Pirate Team"),
+        VBtn("Join Marine Team"),
+        VS("Race"),
+        VTog("Auto On V3", {"Auto Active V3"}),
+        VTog("Auto On V4", {"Auto Active V4"}),
+        VS("Menu"),
+        VBtn("Devil Fruit Shop"),
+        VBtn("Advance Fruit Shop"),
+        VBtn("Titles", {"Open Title Selection"}),
+        VS("Visual"),
+        VTog("Auto Remove Fog"),
+        VBtn("Remove Fog", {"Remove Sky Fog"}),
+        VS("Other"),
+        VTog("Walk on Water"),
+    }
+end
+
+local function VSea()
+    return {
+        VS("Farm"),
+        VTog("Auto Farm Sea", {"Auto Start Farm (Sail Out)"}),
+        VTog("Auto Destroy Boat if Far"),
+        VTog("Buy Boat for Farm Sea"),
+        VTog("Auto Destroy Rocks"),
+        VS("Farm Select"),
+        VDrop("Enemies"),
+        VS("Settings"),
+        VSlider("Boat Height", nil, nil, 60, 10, 200),
+        VTog("Dodge Sea Beast"),
+        VTog("Dodge Terror Shark"),
+        VTog("Fly Boat"),
+        VTog("Use Gun", {"Auto Gun Damage (Sea Beast / Ship Raid)"}),
+        VTog("Use Fruit"),
+        VS("Config"),
+        VDrop("Select Boat"),
+        VSlider("Distance From Pirate Brigade", nil, nil, 100, 1, 200),
+        VSlider("Distance From Pirate Grand Brigade", nil, nil, 100, 1, 200),
+        VSlider("Distance From Sea Beast", nil, nil, 100, 1, 200),
+        VSlider("Boat Speed", nil, nil, 300, 1, 400),
+        VTog("Auto Change Boat Speed", {"Activate Boat Speed"}),
+    }
+end
+
+local function VIsland()
+    return {
+        VS("Island Status"),
+        VPara("Mirage Island Spawn Status", {"Mirage Island"}),
+        VPara("Prehistoric Island Spawn Status", {"Prehistoric Island"}),
+        VPara("Frozen Dimension Spawn Status", {"Frozen Dimension"}),
+        VPara("Kitsune Island Status"),
+        VS("Prehistoric Island"),
+        VTog("Auto Craft Volcanic Magnet"),
+        VTog("Auto Prehistoric Island", {"Auto Find Prehistoric Island"}),
+        VTog("Auto Kill Lava Golems", {"Auto Kill Lava Golem"}),
+        VTog("Auto Collect Dinosaur Bones", {"Auto Collect Dino Bones"}),
+        VTog("Auto Collect Dinosaur Eggs", {"Auto Collect Dragon Eggs"}),
+        VTog("Teleport to Prehistoric Island"),
+        VTog("Auto Reset When Complete Volcano Island"),
+        VS("Frozen Dimension"),
+        VTog("Auto Find Frozen Dimension", {"Teleport Frozen Dimension"}),
+        VTog("Auto Fully Leviathan", {"Auto Attack Leviathan"}),
+        VTog("Auto Remove Cooldown"),
+        VTog("Auto Start Leviathan"),
+        VTog("Auto Shoot Heart"),
+        VDrop("Select Island", nil, "Hydra / Tiki"),
+        VTog("Auto Delivery Heart to Island"),
+        VTog("Teleport to Frozen Dimension"),
+        VBtn("Buy Fragments with Spy", {"Buy Spy"}),
+        VS("Kitsune Island"),
+        VSlider("Trade Azure Amber", nil, nil, 1, 1, 25),
+        VTog("Auto Trade Azure Amber", {"Auto Trade Azure Ember"}),
+        VTog("Auto Kitsune Island", {"Auto Find Kitsune Island"}),
+        VTog("Auto Reset When Blue Moon End"),
+        VS("Mirage Island"),
+        VTog("Auto Find Mirage Island"),
+        VTog("Teleport to Gear", {"Auto Collect Gear"}),
+        VTog("Teleport to Mirage", {"Auto Tween To Mirage Island"}),
+        VTog("Teleport to Fruit Dealer of Mirage", {"Auto Tween Advanced Fruit Dealer"}),
+        VTog("Collect All Mirage Chest", {"Auto Collect Mirage Chest"}),
+        VTog("Look at Moon", {"Auto Look At Moon"}),
+    }
+end
+
+local function VRace()
+    return {
+        VTog("Auto Draco Trial", {"Tween To Upgrade Drago Trial"}),
+        VTog("Auto Star Draco Trial", {"Auto Relic Drago Trial [Beta]"}),
+        VTog("Auto Train Draco", {"Auto Train Drago V4"}),
+        VS("Trial"),
+        VDrop("Select Player"),
+        VBtn("Update Dropdown"),
+        VTog("Auto Enable Race V3 When Player Activates"),
+        VTog("Auto Choose Gear"),
+        VTog("Auto Finish Trial", {"Auto Complete Trials"}),
+        VTog("Auto Kill Player in Trial", {"Auto Kill Player After Trial"}),
+        VTog("Auto Reset After Trial"),
+        VS("Quest"),
+        VTog("Auto Train Race", {"Auto Train V4"}),
+        VS("Temple of Time"),
+        VTog("Auto Pull Lever", {"Auto Pull Lever"}),
+        VTog("Teleport to Race Door", {"Auto Teleport to Race Doors"}),
+    }
+end
+
+local function VioletSpecList(key)
+    local w = VioletSpecWorld
+    if key == "Farm" then return VFarm(w) end
+    if key == "Quests" then return VQuests(w) end
+    if key == "Fruit" then return VFruit(w) end
+    if key == "Fishing" then return VFishing() end
+    if key == "Status" then return VStatus() end
+    if key == "PvP" then return VPvP() end
+    if key == "Stats" then return VStats() end
+    if key == "Travel" then return VTravel() end
+    if key == "Visual" then return VVisual() end
+    if key == "Misc" then return VMisc() end
+    if key == "Sea" then return VSea() end
+    if key == "Island" then return VIsland() end
+    if key == "Race" then return VRace() end
+    return nil
+end
+
+-- Which physical tab object owns each key. Primary tabs win so world-1
+-- aliases (Sea == Misc, Raid == Fruit) keep their real spec.
+local VioletKeyOrder = {
+    "Discord", "Farm", "Quests", "Fruit", "Fishing", "Status", "PvP",
+    "Stats", "Travel", "Visual", "Shop", "Misc", "Sea", "Raid", "Island", "Race",
+}
+local VioletObjKey, VioletKeyObj = {}, {}
+for _, key in ipairs(VioletKeyOrder) do
+    local tab = VT[key]
+    if tab and not VioletObjKey[tab] then
+        VioletObjKey[tab] = key
+        VioletKeyObj[key] = tab
+    end
+end
+
+local VioletPassThrough = {Discord = true, Shop = true}
+if VioletObjKey[VT.Raid] == "Raid" then VioletPassThrough.Raid = true end
+
+local VioletSpecAllowed = {}
+local VioletSpecByTab = {}
+local VioletSpecById = {}
+local VioletSpecCross = {}
+local VioletSpecOrdered = {}
+
+local function VioletRegisterSpec(key, list)
+    local tabMap = {}
+    VioletSpecByTab[key] = tabMap
+    VioletSpecOrdered[key] = list
+    for i, item in ipairs(list) do
+        local id = item.id or item.name
+        local target = {tab = key, order = i * 10, item = item, used = false}
+        VioletSpecById[key .. "|" .. id] = target
+        tabMap[item.name] = target
+        VioletSpecAllowed[item.name] = true
+        for _, alias in ipairs(item.alias or {}) do
+            tabMap[alias] = target
+            VioletSpecAllowed[alias] = true
+        end
+    end
+end
+
+for _, key in ipairs(VioletKeyOrder) do
+    if not VioletPassThrough[key] then
+        local list = VioletSpecList(key)
+        if list then VioletRegisterSpec(key, list) end
+    end
+end
+
+VioletSpecCross["Auto Collect Berry"] = "Quests|Auto Collect Berries"
+VioletSpecCross["Trade Bone"] = "Farm|Auto Trade Bones"
+VioletSpecCross["Auto Soul Reaper"] = "Farm|Auto Soul Reaper"
+VioletSpecCross["Auto Try Luck"] = "Farm|Auto Try Luck"
+VioletSpecCross["Auto Pray"] = "Farm|Auto Pray"
+VioletSpecCross["Auto Look At Moon"] = "Island|Look at Moon"
+VioletSpecCross["Hop Server"] = "Misc|Server Hop"
+VioletSpecCross["Rejoin Server"] = "Misc|Rejoin"
+
+-- Captured raw methods + registry of created controls.
+local VioletRaw = {}
+local VioletRegistry = {}
+local VioletDummy = {}
+for _, method in ipairs({
+    "Visible", "Destroy", "Set", "Callback", "SetDesc", "SetTitle",
+    "SetSlider", "Select", "Add", "Refresh",
+}) do
+    VioletDummy[method] = function() end
+end
+
+local function VioletConfigName(config)
+    if type(config) == "string" then return config end
+    if type(config) ~= "table" then return nil end
+    return config.Name or config.Title or config[1]
+end
+
+local function VioletInstallSpec()
+    for _, key in ipairs(VioletKeyOrder) do
+        if not VioletPassThrough[key] then
+            local tab = VioletKeyObj[key]
+            if tab then
+                VioletRaw[tab] = {}
+                for _, method in ipairs({
+                    "AddSection", "AddToggle", "AddSlider", "AddDropdown",
+                    "AddButton", "AddTextBox", "AddParagraph",
+                }) do
+                    local original = tab[method]
+                    VioletRaw[tab][method] = original
+                    tab[method] = function(self, config)
+                        if method == "AddSection" then
+                            return VioletDummy
+                        end
+                        local name = VioletConfigName(config)
+                        if not name or not VioletSpecAllowed[name] then
+                            return VioletDummy
+                        end
+                        local before = {}
+                        for _, child in ipairs(tab.Cont:GetChildren()) do
+                            before[child] = true
+                        end
+                        local handle = original(self, config)
+                        local frame
+                        for _, child in ipairs(tab.Cont:GetChildren()) do
+                            if not before[child] and child.Name == "Option" then
+                                frame = child
+                            end
+                        end
+                        VioletRegistry[#VioletRegistry + 1] = {
+                            name = name,
+                            handle = handle,
+                            frame = frame,
+                            created = key,
+                            kind = method,
+                            config = config,
+                        }
+                        return handle
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function VioletFindRecord(name)
+    for _, rec in ipairs(VioletRegistry) do
+        if rec.name == name then return rec end
+    end
+    return nil
+end
+
+local function VioletFrameTitle(frame, text)
+    if not frame then return end
+    for _, obj in ipairs(frame:GetDescendants()) do
+        if obj:IsA("TextLabel") then
+            obj.Text = text
+            return
+        end
+    end
+end
+
+local function VioletSlug(text)
+    return tostring(text):gsub("[^%w]", "")
+end
+
+local function VioletCreateSection(key, item, order)
+    local tab = VioletKeyObj[key]
+    local raw = tab and VioletRaw[tab]
+    if not raw then return end
+    local before = {}
+    for _, child in ipairs(tab.Cont:GetChildren()) do before[child] = true end
+    raw.AddSection(tab, item.name)
+    for _, child in ipairs(tab.Cont:GetChildren()) do
+        if not before[child] and child.Name == "Option" then
+            child.LayoutOrder = order
+        end
+    end
+end
+
+local function VioletCreateFallback(key, item, order)
+    local tab = VioletKeyObj[key]
+    local raw = tab and VioletRaw[tab]
+    if not raw then return end
+    local before = {}
+    for _, child in ipairs(tab.Cont:GetChildren()) do before[child] = true end
+    local flag = "VioletSpec_" .. VioletSlug(item.name)
+    local callback = function(value) _G[flag] = value end
+    if item.kind == "toggle" then
+        raw.AddToggle(tab, {
+            Name = item.name, Description = item.desc, Default = item.default == true,
+            Callback = callback,
+        })
+    elseif item.kind == "slider" then
+        raw.AddSlider(tab, {
+            Name = item.name, Description = item.desc,
+            Min = item.min or 1, Max = item.max or 100,
+            Default = item.default or item.min or 1, Increase = 1,
+            Callback = callback,
+        })
+    elseif item.kind == "dropdown" then
+        local options = item.options or {"Default"}
+        raw.AddDropdown(tab, {
+            Name = item.name, Description = item.desc,
+            Options = options, Default = item.default or options[1],
+            Callback = callback,
+        })
+    elseif item.kind == "button" then
+        raw.AddButton(tab, {
+            Name = item.name, Description = item.desc,
+            Callback = function() end,
+        })
+    elseif item.kind == "textbox" then
+        raw.AddTextBox(tab, {
+            Name = item.name, Description = item.desc,
+            Default = item.default or "", Callback = callback,
+        })
+    elseif item.kind == "paragraph" then
+        raw.AddParagraph(tab, {Title = item.name, Text = item.desc or ""})
+    end
+    for _, child in ipairs(tab.Cont:GetChildren()) do
+        if not before[child] and child.Name == "Option" then
+            child.LayoutOrder = order
+        end
+    end
+end
+
+local function VioletApplySpec()
+    -- Sections first: they are independent of the control moves.
+    for key, list in pairs(VioletSpecOrdered) do
+        for i, item in ipairs(list) do
+            if item.kind == "section" then
+                VioletCreateSection(key, item, i * 10)
+            end
+        end
+    end
+
+    -- Move / hide the controls that the feature code already created.
+    for _, rec in ipairs(VioletRegistry) do
+        local target = VioletSpecByTab[rec.created] and VioletSpecByTab[rec.created][rec.name]
+        if not target then
+            local crossId = VioletSpecCross[rec.name]
+            if crossId then target = VioletSpecById[crossId] end
+        end
+        if target and not target.used and rec.frame then
+            target.used = true
+            local destTab = VioletKeyObj[target.tab]
+            if destTab then rec.frame.Parent = destTab.Cont end
+            rec.frame.LayoutOrder = target.order
+            VioletFrameTitle(rec.frame, target.item.name)
+        elseif rec.frame then
+            rec.frame.Visible = false
+            rec.frame.Parent = nil
+        end
+    end
+
+    -- Anything the spec still needs but the feature code never made.
+    for key, list in pairs(VioletSpecOrdered) do
+        for i, item in ipairs(list) do
+            if item.kind ~= "section" then
+                local target = VioletSpecById[key .. "|" .. (item.id or item.name)]
+                if target and not target.used then
+                    target.used = true
+                    VioletCreateFallback(key, item, i * 10)
+                end
+            end
+        end
+    end
+end
+
+VioletInstallSpec()
+
+-- ---------------------------------------------------------
+--  Discord (first tab)
+-- ---------------------------------------------------------
+VT.Discord:AddSection("Community")
+VT.Discord:AddParagraph({
+    Title = "Welcome to Violet Hub",
+    Text = "Blox Fruits - Purple Edition"
+})
+_G.VioletDiscord = _G.VioletDiscord or "discord.gg/violethub"
+VT.Discord:AddParagraph({
+    Title = "Discord",
+    Text = _G.VioletDiscord
+})
+VT.Discord:AddButton({
+    Name = "Copy Discord Invite",
+    Description = "Copies the server invite to your clipboard",
+    Callback = function()
+        pcall(function() setclipboard(_G.VioletDiscord) end)
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = "Violet Hub", Text = "Discord invite copied.", Duration = 3
+            })
+        end)
+    end
+})
+VT.Discord:AddParagraph({
+    Title = "About",
+    Text = "Violet Hub - rebuilt UI, all features grouped by tab."
+})
+
+local FarmTab = VT.Farm
+
+FarmTab:AddSection("Components")
+
+FarmTab:AddSlider({
+    Name = "UI Scale",
+    Description = "Resize the whole Violet Hub window",
+    Min = 1,
+    Max = 5,
+    Default = 1,
+    Increase = 1,
+    Callback = function(Value)
+        local n = tonumber(Value) or 1
+        _G.VioletUIScale = n
+        if VioletHubScale then
+            VioletHubScale.Scale = VioletScaleTarget()
+        end
+    end,
+})
 
 FarmTab:AddDropdown({
     Name = "Select Weapon",
@@ -996,6 +1523,8 @@ FarmTab:AddDropdown({
         _G.SelectedWeapon = Value
     end
 })
+
+FarmTab:AddSection("Farm")
 
 FarmTab:AddToggle({
     Name = "Auto Farm Level",
@@ -1024,7 +1553,7 @@ FarmTab:AddToggle({
     end
 })
 
-local SettingsTab = Window:MakeTab({"Settings", "settings"})
+local SettingsTab = VT.Misc
 
 SettingsTab:AddToggle({
     Name = "Fast Attack",
@@ -1112,8 +1641,8 @@ SettingsTab:AddSlider({
     Name = "Hover Height",
     Description = "Studs above enemies at which you fight",
     Default = 20,
-    Min = 10,
-    Max = 40,
+    Min = 1,
+    Max = 55,
     Callback = function(Value)
         _G.HoverHeight = Value
     end
@@ -1122,7 +1651,7 @@ SettingsTab:AddSlider({
 SettingsTab:AddToggle({
     Name = "Bring Mobs",
     Description = "While farming, pulls nearby mobs directly under you",
-    Default = false,
+    Default = true,
     Callback = function(Value)
         _G.MobBring = Value
         if Value and (_G.AutoFarmLevel or _G.AutoFarmNearest) and type(MobMagnetLoop) == "function" then
@@ -2179,6 +2708,18 @@ end
 --  player, so hits land without travelling between mobs.
 --========================================================--
 local MobBringRange = 150
+
+VT.Misc:AddSlider({
+    Name = "Bring Mob Distance",
+    Description = "How far away mobs are pulled to you while farming",
+    Min = 1,
+    Max = 300,
+    Default = 150,
+    Increase = 1,
+    Callback = function(Value)
+        MobBringRange = tonumber(Value) or 150
+    end
+})
 
 function MobMagnetLoop()
     if _G.__MobMagnetRunning then return end
@@ -3485,7 +4026,7 @@ end)
 --========================================================--
 --  Shop tab
 --========================================================--
-local ShopTab = Window:MakeTab({"Shop", "shopping-cart"})
+local ShopTab = VT.Shop
 
 _G.AutoBuyMelee = false
 
@@ -3876,7 +4417,7 @@ end)
 --  Auto Collect Fruit : tweens (no teleport) to fruits spawned on the
 --                       map. Farming pauses while it is flying.
 --========================================================--
-local FruitTab = Window:MakeTab({"Fruit", "apple"})
+local FruitTab = VT.Fruit
 
 do
     _G.__FruitGen = (_G.__FruitGen or 0) + 1
@@ -4233,6 +4774,18 @@ do
         end
     })
 
+    FruitTab:AddSlider({
+        Name = "Notification Time",
+        Description = "Seconds the fruit notification stays on screen",
+        Min = 1,
+        Max = 15,
+        Default = tonumber(_G.XFruitNotifyTime) or 8,
+        Increase = 1,
+        Callback = function(Value)
+            _G.XFruitNotifyTime = tonumber(Value) or 8
+        end
+    })
+
     local FruitNotifyEnabled = _G.XFruitNotify ~= false
     _G.XFruitNotify = FruitNotifyEnabled
 
@@ -4253,7 +4806,7 @@ do
                             game.StarterGui:SetCore("SendNotification", {
                                 Title = "Fruit Spawned!",
                                 Text = msg,
-                                Duration = 8,
+                                Duration = tonumber(_G.XFruitNotifyTime) or 8,
                             })
                         end)
                         Notify("Fruit Spawned!", msg)
@@ -4445,7 +4998,7 @@ do
     end)
 end
 
-local RaidTab = Window:MakeTab({"Raids & Dungeons", "skull"})
+local RaidTab = VT.Raid
 
 _G.SelectChip = _G.SelectChip or "Flame"
 _G.AutoChipBeli = false
@@ -5358,7 +5911,7 @@ RaidTab:AddButton({
 --  Everything is wrapped in pcall so a failure here can
 --  never break the existing Farm / Shop / Fruit / Raid tabs.
 --========================================================--
-local StatsTab = Window:MakeTab({"ESP & Stats", "eye"})
+local StatsTab = VT.Stats
 
 -- ---- Stats upgrade helpers (Redz Hub uses CommF directly) ----
 local function RedzStatsSetings(stat, amount)
@@ -5372,24 +5925,30 @@ local function RedzStatsSetings(stat, amount)
     end)
 end
 
-local StatsValue = 10
+local StatsValue = 1
 
 StatsTab:AddSection("Stats Upgrade")
 
 StatsTab:AddSlider({
     Name = "Stats Value",
-    Default = 10,
-    Min = 0,
-    Max = 1000,
+    Default = 1,
+    Min = 1,
+    Max = 100,
     Callback = function(Value)
         StatsValue = Value
     end
 })
 
+StatsTab:AddToggle({
+    Name = "Auto Stats",
+    Default = false,
+    Callback = function(Value) _G.AutoStatsMaster = Value end
+})
+
 local function SpawnStatLoop(flag, stat)
     task.spawn(function()
         while task.wait(0.1) do
-            if _G[flag] then
+            if _G.AutoStatsMaster and _G[flag] then
                 RedzStatsSetings(stat, StatsValue)
             end
         end
@@ -5432,7 +5991,7 @@ StatsTab:AddToggle({
 SpawnStatLoop("Auto_Defense", "Defense")
 
 -- ---- ESP section ----
-StatsTab:AddSection("ESP")
+VT.Visual:AddSection("ESP")
 
 local NumberESP = math.random(1, 1000000)
 local PlayerESPEnabled = false
@@ -5874,55 +6433,55 @@ local function UpdateBerryESP()
     end
 end
 
-StatsTab:AddToggle({
+VT.Visual:AddToggle({
     Name = "ESP Player",
     Default = false,
     Callback = function(Value) PlayerESPEnabled = Value end
 })
 
-StatsTab:AddToggle({
+VT.Visual:AddToggle({
     Name = "ESP Island",
     Default = false,
     Callback = function(Value) IslandESPEnabled = Value end
 })
 
-StatsTab:AddToggle({
+VT.Visual:AddToggle({
     Name = "ESP Fruit",
     Default = false,
     Callback = function(Value) FruitESPEnabled = Value end
 })
 
-StatsTab:AddToggle({
+VT.Visual:AddToggle({
     Name = "ESP Flower",
     Default = false,
     Callback = function(Value) FlowerESPEnabled = Value end
 })
 
-StatsTab:AddToggle({
+VT.Visual:AddToggle({
     Name = "ESP Chest",
     Default = false,
     Callback = function(Value) ChestESPEnabled = Value end
 })
 
-StatsTab:AddToggle({
+VT.Visual:AddToggle({
     Name = "ESP Gear (Mirage)",
     Default = false,
     Callback = function(Value) GearESPEnabled = Value end
 })
 
-StatsTab:AddToggle({
+VT.Visual:AddToggle({
     Name = "ESP Advanced Dealer",
     Default = false,
     Callback = function(Value) AdvDealerESPEnabled = Value end
 })
 
-StatsTab:AddToggle({
+VT.Visual:AddToggle({
     Name = "ESP Haki Color",
     Default = false,
     Callback = function(Value) HakiColorESPEnabled = Value end
 })
 
-StatsTab:AddToggle({
+VT.Visual:AddToggle({
     Name = "ESP Berry",
     Default = false,
     Callback = function(Value) BerryESPEnabled = Value end
@@ -6205,11 +6764,11 @@ local function XUseSkill(weapon, key)
     XPress(key)
 end
 
-local function XToggle(tab, name, flag, fn, interval, desc, onStop)
+local function XToggle(tab, name, flag, fn, interval, desc, onStop, default)
     tab:AddToggle({
         Name = name,
         Description = desc,
-        Default = false,
+        Default = default == true,
         Callback = function(Value)
             _G[flag] = Value
             if Value then
@@ -6336,7 +6895,7 @@ end
 --========================================================--
 --  Status & Server
 --========================================================--
-local StatusTab = Window:MakeTab({"Status & Server", "info-circle"})
+local StatusTab = VT.Status
 
 local TimeStatus = StatusTab:AddParagraph({ Title = "Time Zone", Desc = "..." })
 local MirageStatus = StatusTab:AddParagraph({ Title = "Mirage Island", Desc = "Checking..." })
@@ -6454,7 +7013,7 @@ end)
 --========================================================--
 --  Combat & Misc
 --========================================================--
-local CombatTab = Window:MakeTab({"Combat & Misc", "crosshairs"})
+local CombatTab = VT.Misc
 
 CombatTab:AddSection("Auto M1")
 
@@ -6496,7 +7055,7 @@ XToggle(CombatTab, "Auto Active Haki", "XAutoHaki", function()
     if not XHasBuso() then
         pcall(function() CommF:InvokeServer("Buso") end)
     end
-end, 0.5)
+end, 0.5, nil, nil, true)
 
 XToggle(CombatTab, "Auto Active V3", "XAutoV3", function()
     if XCommE then
@@ -6786,7 +7345,7 @@ end
 --========================================================--
 --  Quests & Items
 --========================================================--
-local QuestsTab = Window:MakeTab({"Quests & Items", "scroll"})
+local QuestsTab = VT.Quests
 
 QuestsTab:AddSection("Quest Progress")
 
@@ -7177,14 +7736,18 @@ XButton(QuestsTab, "Buy Legendary Sword", function()
     end)
 end)
 
-XButton(QuestsTab, "Buy True Triple Katana", function()
+XToggle(QuestsTab, "Auto Buy Sword for True Triple Katana", "XAutoTTK", function()
     pcall(function() CommF:InvokeServer("MysteriousMan", "2") end)
-end)
+end, 3)
 
 QuestsTab:AddSection("Item Farming")
 
 XBossToggle(QuestsTab, "Auto Dragon Trident", "XAutoTrident", {"Tide Keeper"},
     Vector3.new(-3795.6423, 105.8888, -11421.3076), nil, "Sea 2 Tide Keeper")
+XBossToggle(QuestsTab, "Auto Kill Darkbeard", "XAutoDarkbeard", {"Darkbeard"},
+    Vector3.new(3677.08, 62.75, -3144.83), nil, "Sea 2 Darkbeard")
+XBossToggle(QuestsTab, "Auto Kill Law", "XAutoKillLaw", {"Order"},
+    Vector3.new(-6217.2, 28.05, -5053.14), nil, "Sea 2 Order (Law) boss")
 XBossToggle(QuestsTab, "Auto Saw Sword", "XAutoSaw", {"The Saw"},
     Vector3.new(-784.8972, 72.4274, 1603.5823), nil)
 XBossToggle(QuestsTab, "Auto Marine Coat", "XMarineCoat", {"Vice Admiral"},
@@ -7841,7 +8404,7 @@ end
 --========================================================--
 --  Sea Events
 --========================================================--
-local SeaTab = Window:MakeTab({"Sea Events", "sailboat"})
+local SeaTab = VT.Sea
 
 SeaTab:AddSection("Status")
 
@@ -7994,13 +8557,13 @@ XSeaTargetToggle(SeaTab, "Auto Fish Crew Member", "XFishCrew")
 XSeaTargetToggle(SeaTab, "Auto Haunted Crew Member", "XHauntedCrew")
 XSeaTargetToggle(SeaTab, "Auto Attack Fish Boat", "XFishBoat")
 
-SeaTab:AddSection("Frozen Dimension")
+VT.Island:AddSection("Frozen Dimension")
 
-XButton(SeaTab, "Buy Spy", function()
+XButton(VT.Island, "Buy Spy", function()
     pcall(function() CommF:InvokeServer("InfoLeviathan", "2") end)
 end)
 
-XToggle(SeaTab, "Teleport Frozen Dimension", "XFrozenTP", function()
+XToggle(VT.Island, "Teleport Frozen Dimension", "XFrozenTP", function()
     local map = Workspace:FindFirstChild("Map")
     local gate = map and map:FindFirstChild("LeviathanGate")
     if gate then
@@ -8009,7 +8572,7 @@ XToggle(SeaTab, "Teleport Frozen Dimension", "XFrozenTP", function()
     end
 end, 0.5)
 
-XSeaTargetToggle(SeaTab, "Auto Attack Leviathan", "XLeviathan")
+XSeaTargetToggle(VT.Island, "Auto Attack Leviathan", "XLeviathan")
 
 SeaTab:AddSection("Sea Gun Damage (Sea Beast / Ship Raid)")
 
@@ -8043,9 +8606,9 @@ XToggle(SeaTab, "Auto Gun Damage (Sea Beast / Ship Raid)", "XSeaGun",
         end
     end)
 
-SeaTab:AddSection("Kitsune Island")
+VT.Island:AddSection("Kitsune Island")
 
-XToggle(SeaTab, "Auto Find Kitsune Island", "XKitsuneFind", function()
+XToggle(VT.Island, "Auto Find Kitsune Island", "XKitsuneFind", function()
     local origin = Workspace:FindFirstChild("_WorldOrigin")
     local locs = origin and origin:FindFirstChild("Locations")
     local island = locs and locs:FindFirstChild("Kitsune Island", true)
@@ -8059,7 +8622,7 @@ XToggle(SeaTab, "Auto Find Kitsune Island", "XKitsuneFind", function()
     XSeaSail()
 end, 0.8, "Sails until the Kitsune Island spawns, then tweens to it", XSeaStopMove)
 
-XToggle(SeaTab, "Auto Teleport to Shrine", "XKitsuneShrine", function()
+XToggle(VT.Island, "Auto Teleport to Shrine", "XKitsuneShrine", function()
     local map = Workspace:FindFirstChild("Map")
     local island = map and map:FindFirstChild("KitsuneIsland")
     local shrine = island and island:FindFirstChild("ShrineActive")
@@ -8079,7 +8642,7 @@ XToggle(SeaTab, "Auto Teleport to Shrine", "XKitsuneShrine", function()
     end
 end, 0.4)
 
-XToggle(SeaTab, "Auto Collect Azure Ember", "XKitsuneEmber", function()
+XToggle(VT.Island, "Auto Collect Azure Ember", "XKitsuneEmber", function()
     local ember = Workspace:FindFirstChild("EmberTemplate")
     local part = ember and ember:FindFirstChild("Part")
     if part then
@@ -8097,7 +8660,7 @@ XToggle(SeaTab, "Auto Collect Azure Ember", "XKitsuneEmber", function()
     end
 end, 0.4)
 
-XToggle(SeaTab, "Auto Trade Azure Ember", "XKitsuneTrade", function()
+XToggle(VT.Island, "Auto Trade Azure Ember", "XKitsuneTrade", function()
     -- Only trade while the event island is actually up; otherwise the
     -- remote spam is pointless.
     local origin = Workspace:FindFirstChild("_WorldOrigin")
@@ -8109,12 +8672,12 @@ XToggle(SeaTab, "Auto Trade Azure Ember", "XKitsuneTrade", function()
     if pray then pcall(function() pray:InvokeServer() end) end
 end, 0.6)
 
-XButton(SeaTab, "Trade Items Azure", function()
+XButton(VT.Island, "Trade Items Azure", function()
     local pray = XNetRemote("RF/KitsuneStatuePray")
     if pray then pcall(function() pray:InvokeServer() end) end
 end)
 
-XButton(SeaTab, "Talk with Kitsune Statue", function()
+XButton(VT.Island, "Talk with Kitsune Statue", function()
     local net = XNetRemote("RE/TouchKitsuneStatue")
     if net then pcall(function() net:FireServer() end) end
 end)
@@ -8150,7 +8713,7 @@ end
 --========================================================--
 --  Auto Fishing
 --========================================================--
-local FishTab = Window:MakeTab({"Auto Fishing", "fish"})
+local FishTab = VT.Fishing
 
 FishTab:AddSection("Fishing")
 
@@ -8280,7 +8843,7 @@ end, 0.5)
 --========================================================--
 --  Mirage & Race
 --========================================================--
-local MirageTab = Window:MakeTab({"Mirage & Race", "moon"})
+local MirageTab = VT.Island
 
 MirageTab:AddSection("Status")
 
@@ -8435,7 +8998,7 @@ XToggle(MirageTab, "Auto Tween Advanced Fruit Dealer", "XAdvDealer", function()
     end
 end, 0.8)
 
-MirageTab:AddSection("Temple of Time / Race V4")
+VT.Race:AddSection("Temple of Time / Race V4")
 
 -- In Sea 3 the Temple can live in ReplicatedStorage.MapStash until it is
 -- loaded. Pull it into the map first, otherwise the tween walks into
@@ -8454,26 +9017,26 @@ local function XEnsureTemple()
     return false
 end
 
-XButton(MirageTab, "Teleport to Temple of Time", function()
+XButton(VT.Race, "Teleport to Temple of Time", function()
     XEnsureTemple()
     XTravel(Vector3.new(28286.3555, 14895.3018, 102.6247))
 end)
 
-XButton(MirageTab, "Teleport to Ancient One", function()
+XButton(VT.Race, "Teleport to Ancient One", function()
     XEnsureTemple()
     XTravel(Vector3.new(28286.3555, 14895.3018, 102.6247))
     task.wait(0.8)
     XTravel(Vector3.new(28981.5527, 14888.4268, -120.2458))
 end)
 
-XButton(MirageTab, "Teleport to Ancient Clock", function()
+XButton(VT.Race, "Teleport to Ancient Clock", function()
     XEnsureTemple()
     XTravel(Vector3.new(28286.3555, 14895.3018, 102.6247))
     task.wait(0.8)
     XTravel(Vector3.new(29549, 15069, -88))
 end)
 
-XButton(MirageTab, "Talk With Stone", function()
+XButton(VT.Race, "Talk With Stone", function()
     pcall(function()
         CommF:InvokeServer("RaceV4Progress", "Begin")
         CommF:InvokeServer("RaceV4Progress", "Check")
@@ -8483,7 +9046,7 @@ XButton(MirageTab, "Talk With Stone", function()
     XNotify("Race V4", "Talked with the stone")
 end)
 
-XToggle(MirageTab, "Auto Pull Lever", "XPullLever", function()
+XToggle(VT.Race, "Auto Pull Lever", "XPullLever", function()
     XEnsureTemple()
     local map = Workspace:FindFirstChild("Map")
     local temple = map and map:FindFirstChild("Temple of Time")
@@ -8495,7 +9058,7 @@ XToggle(MirageTab, "Auto Pull Lever", "XPullLever", function()
     end
 end, 1)
 
-XToggle(MirageTab, "Auto Train V4", "XTrainV4", function()
+XToggle(VT.Race, "Auto Train V4", "XTrainV4", function()
     local char = GetCharacter()
     local energy = char and char:FindFirstChild("RaceEnergy")
     local transformed = char and char:FindFirstChild("RaceTransformed")
@@ -8513,7 +9076,7 @@ XToggle(MirageTab, "Auto Train V4", "XTrainV4", function()
     end
 end, 0.6)
 
-XToggle(MirageTab, "Auto Teleport to Race Doors", "XRaceDoors", function()
+XToggle(VT.Race, "Auto Teleport to Race Doors", "XRaceDoors", function()
     XEnsureTemple()
     local data = LocalPlayer:FindFirstChild("Data")
     local race = data and data:FindFirstChild("Race")
@@ -8530,7 +9093,7 @@ XToggle(MirageTab, "Auto Teleport to Race Doors", "XRaceDoors", function()
     if door then XTravel(door) end
 end, 1)
 
-XToggle(MirageTab, "Auto Complete Trials", "XTrials", function()
+XToggle(VT.Race, "Auto Complete Trials", "XTrials", function()
     local map = Workspace:FindFirstChild("Map")
     if not map then return end
     local data = LocalPlayer:FindFirstChild("Data")
@@ -8584,7 +9147,7 @@ XToggle(MirageTab, "Auto Complete Trials", "XTrials", function()
     end
 end, 0.8)
 
-XToggle(MirageTab, "Auto Kill Player After Trial", "XTrialKill", function()
+XToggle(VT.Race, "Auto Kill Player After Trial", "XTrialKill", function()
     local hrp = XHRP()
     if not hrp then return end
     local chars = Workspace:FindFirstChild("Characters")
@@ -8601,7 +9164,7 @@ XToggle(MirageTab, "Auto Kill Player After Trial", "XTrialKill", function()
     end
 end, 0.5)
 
-MirageTab:AddSection("Moon / Race Abilities")
+VT.Race:AddSection("Moon / Race Abilities")
 
 local function XLookAtMoon()
     local lighting = game:GetService("Lighting")
@@ -8617,20 +9180,20 @@ local function XLookAtMoon()
     end
 end
 
-XToggle(MirageTab, "Auto Look At Moon", "XLookMoon", function()
+XToggle(VT.Race, "Auto Look At Moon", "XLookMoon", function()
     XLookAtMoon()
     if XCommE then pcall(function() XCommE:FireServer("ActivateAbility") end) end
 end, 0.2)
 
-XToggle(MirageTab, "Look Moon + Auto V3", "XMoonV3", function()
+XToggle(VT.Race, "Look Moon + Auto V3", "XMoonV3", function()
     XLookAtMoon()
     if XCommE then pcall(function() XCommE:FireServer("ActivateAbility") end) end
     XPress("T")
 end, 0.5)
 
-MirageTab:AddSection("Upgrade Races V2 / V3")
+VT.Race:AddSection("Upgrade Races V2 / V3")
 
-local function XRaceUpgradeTick(finish)
+local function XRaceUpgradeTick(finish, v2only)
     local alchemist
     pcall(function() alchemist = CommF:InvokeServer("Alchemist", "1") end)
 
@@ -8658,6 +9221,8 @@ local function XRaceUpgradeTick(finish)
         return
     end
 
+    if v2only then return end
+
     local wen
     pcall(function() wen = CommF:InvokeServer("Wenlocktoad", "1") end)
     if wen == 0 then
@@ -8667,13 +9232,23 @@ local function XRaceUpgradeTick(finish)
     end
 end
 
-XToggle(MirageTab, "Auto Upgrade Mink", "XInfMink", function()
+XToggle(VT.Race, "Auto Upgrade Mink", "XInfMink", function()
     XRaceUpgradeTick(function()
         pcall(function() CommF:InvokeServer("Wenlocktoad", "2") end)
     end)
 end, 1.2)
 
-XToggle(MirageTab, "Auto Upgrade Human", "XInfEnergy", function()
+XToggle(VT.Race, "Auto Race V2", "XRaceV2", function()
+    XRaceUpgradeTick(function() end, true)
+end, 1.2)
+
+XToggle(VT.Race, "Auto Race V3", "XRaceV3", function()
+    XRaceUpgradeTick(function()
+        pcall(function() CommF:InvokeServer("Wenlocktoad", "2") end)
+    end)
+end, 1.2)
+
+XToggle(VT.Race, "Auto Upgrade Human", "XInfEnergy", function()
     XRaceUpgradeTick(function()
         local boss = XFindAny({"Fajita", "Jeremy", "Diamond"})
         if boss then
@@ -8684,7 +9259,7 @@ XToggle(MirageTab, "Auto Upgrade Human", "XInfEnergy", function()
     end)
 end, 1.2)
 
-XToggle(MirageTab, "Auto Upgrade Angel", "XInfSoru", function()
+XToggle(VT.Race, "Auto Upgrade Angel", "XInfSoru", function()
     XRaceUpgradeTick(function()
         local chars = Workspace:FindFirstChild("Characters")
         if not chars then return end
@@ -8706,7 +9281,7 @@ XToggle(MirageTab, "Auto Upgrade Angel", "XInfSoru", function()
     end)
 end, 1.2)
 
-XToggle(MirageTab, "Auto Upgrade Fishman", "XInfObservation", function()
+XToggle(VT.Race, "Auto Upgrade Fishman", "XInfObservation", function()
     XRaceUpgradeTick(function()
         local boss = XFindAny({"Fishman Lord", "Captain Elephant"})
         if boss then
@@ -8720,11 +9295,11 @@ end, 1.2)
 --========================================================--
 --  Volcano & Dojo
 --========================================================--
-local VolcanoTab = Window:MakeTab({"Volcano & Dojo", "fire"})
+local VolcanoTab = VT.Island
 
-VolcanoTab:AddSection("Prehistoric Island")
+VT.Island:AddSection("Prehistoric Island")
 
-local XPrehistoricStatus = VolcanoTab:AddParagraph({Title = "Prehistoric Island", Desc = "Checking..."})
+local XPrehistoricStatus = VT.Island:AddParagraph({Title = "Prehistoric Island", Desc = "Checking..."})
 
 task.spawn(function()
     while _G.__ExtrasGen == XGen do
@@ -8774,7 +9349,7 @@ local function XPreFindTick()
     XSailOut()
 end
 
-XToggle(VolcanoTab, "Auto Find Prehistoric Island", "XPreFind", XPreFindTick, 0.8, nil, XSeaStopMove)
+XToggle(VT.Island, "Auto Find Prehistoric Island", "XPreFind", XPreFindTick, 0.8, nil, XSeaStopMove)
 
 local function XPreStartTick()
     local island = XPrehistoricIsland()
@@ -8797,7 +9372,7 @@ local function XPreStartTick()
     XPress("E")
 end
 
-XToggle(VolcanoTab, "Auto Start Prehistoric Event", "XPreStart", XPreStartTick, 0.8)
+XToggle(VT.Island, "Auto Start Prehistoric Event", "XPreStart", XPreStartTick, 0.8)
 
 local function XPreLavaTick()
     local island = XPrehistoricIsland()
@@ -8823,7 +9398,7 @@ local function XPreLavaTick()
     end
 end
 
-XToggle(VolcanoTab, "Auto Patch (Remove Lava)", "XPreLava", XPreLavaTick, 0.3)
+XToggle(VT.Island, "Auto Patch (Remove Lava)", "XPreLava", XPreLavaTick, 0.3)
 
 _G.XPreSkills = _G.XPreSkills or {
     Melee = {Z = false, X = false, C = false},
@@ -8832,7 +9407,7 @@ _G.XPreSkills = _G.XPreSkills or {
     Gun = {Z = false, X = false},
 }
 
-XToggle(VolcanoTab, "Auto Kill Lava Golem", "XPreGolem", function()
+XToggle(VT.Island, "Auto Kill Lava Golem", "XPreGolem", function()
     local golem = FindEnemyByName("Lava Golem")
     if golem then
         local root = golem:FindFirstChild("HumanoidRootPart")
@@ -8846,10 +9421,10 @@ XToggle(VolcanoTab, "Auto Kill Lava Golem", "XPreGolem", function()
     end
 end, 0.3)
 
-VolcanoTab:AddSection("Prehistoric Skill Selection")
+VT.Island:AddSection("Prehistoric Skill Selection")
 
 local function XPreSkillToggle(weapon, key)
-    VolcanoTab:AddToggle({
+    VT.Island:AddToggle({
         Name = "Prehistoric - " .. weapon .. " " .. key,
         Default = _G.XPreSkills[weapon][key] == true,
         Callback = function(Value)
@@ -8867,9 +9442,9 @@ for _, weapon in ipairs({"Melee", "Sword", "Blox Fruit", "Gun"}) do
     end
 end
 
-VolcanoTab:AddSection("Prehistoric Collection")
+VT.Island:AddSection("Prehistoric Collection")
 
-XToggle(VolcanoTab, "Auto Collect Dino Bones", "XDinoBones", function()
+XToggle(VT.Island, "Auto Collect Dino Bones", "XDinoBones", function()
     for _, obj in ipairs(Workspace:GetChildren()) do
         if obj.Name == "DinoBone" and obj:IsA("BasePart") then
             XTravel(obj.Position)
@@ -8891,11 +9466,11 @@ local function XDragonEggTick()
     end
 end
 
-XToggle(VolcanoTab, "Auto Collect Dragon Eggs", "XDragonEggs", XDragonEggTick, 0.5)
+XToggle(VT.Island, "Auto Collect Dragon Eggs", "XDragonEggs", XDragonEggTick, 0.5)
 
-VolcanoTab:AddSection("Volcanic Crafting")
+VT.Island:AddSection("Volcanic Crafting")
 
-XButton(VolcanoTab, "Craft Volcanic Magnet (Manual)", function()
+XButton(VT.Island, "Craft Volcanic Magnet (Manual)", function()
     local craft = XCraftRemote()
     if craft then
         pcall(function() craft:InvokeServer("PossibleHardcode", "Volcanic Magnet") end)
@@ -8903,7 +9478,7 @@ XButton(VolcanoTab, "Craft Volcanic Magnet (Manual)", function()
     end
 end)
 
-XToggle(VolcanoTab, "Auto Craft Volcanic Magnet", "XAutoMagnet", function()
+XToggle(VT.Island, "Auto Craft Volcanic Magnet", "XAutoMagnet", function()
     local craft = XCraftRemote()
     if craft then
         pcall(function() craft:InvokeServer("PossibleHardcode", "Volcanic Magnet") end)
@@ -8915,13 +9490,13 @@ local function XCraftItem(name)
     XNotify("Crafting", "Attempted to craft " .. name)
 end
 
-XButton(VolcanoTab, "Craft Dragonheart", function() XCraftItem("Dragonheart") end)
-XButton(VolcanoTab, "Craft Dragonstorm", function() XCraftItem("Dragonstorm") end)
-XButton(VolcanoTab, "Craft Leviathan Crown", function() XCraftItem("LeviathanCrown") end)
-XButton(VolcanoTab, "Craft Leviathan Shield", function() XCraftItem("LeviathanShield") end)
-XButton(VolcanoTab, "Craft Leviathan Boat", function() XCraftItem("LeviathanBoat") end)
+XButton(VT.Island, "Craft Dragonheart", function() XCraftItem("Dragonheart") end)
+XButton(VT.Island, "Craft Dragonstorm", function() XCraftItem("Dragonstorm") end)
+XButton(VT.Island, "Craft Leviathan Crown", function() XCraftItem("LeviathanCrown") end)
+XButton(VT.Island, "Craft Leviathan Shield", function() XCraftItem("LeviathanShield") end)
+XButton(VT.Island, "Craft Leviathan Boat", function() XCraftItem("LeviathanBoat") end)
 
-VolcanoTab:AddSection("Drago Trials")
+VT.Race:AddSection("Drago Trials")
 
 local function XDragonQuest(cmd)
     local remote = XNetRemote("RF/InteractDragonQuest")
@@ -8930,12 +9505,12 @@ local function XDragonQuest(cmd)
     end
 end
 
-XToggle(VolcanoTab, "Tween To Upgrade Drago Trial", "XUPGDrago", function()
+XToggle(VT.Race, "Tween To Upgrade Drago Trial", "XUPGDrago", function()
     XTravel(Vector3.new(5814.4272, 1208.3268, 884.5786))
     XDragonQuest("Upgrade")
 end, 1.5)
 
-XToggle(VolcanoTab, "Auto Drago (V1) - Dragon Egg", "XDragoV1", function()
+XToggle(VT.Race, "Auto Drago (V1) - Dragon Egg", "XDragoV1", function()
     -- The reference keeps Prehis_Find / Prehis_Skills / Prehis_DE on until
     -- a Dragon Egg is obtained. Reuse the same three helpers so V1 can
     -- find the island, clear the lava and collect the egg on its own.
@@ -8944,7 +9519,7 @@ XToggle(VolcanoTab, "Auto Drago (V1) - Dragon Egg", "XDragoV1", function()
     XDragonEggTick()
 end, 0.6, nil, XSeaStopMove)
 
-XToggle(VolcanoTab, "Auto Drago (V2) - Fire Flowers", "XDragoV2", function()
+XToggle(VT.Race, "Auto Drago (V2) - Fire Flowers", "XDragoV2", function()
     local flowers = Workspace:FindFirstChild("FireFlowers")
     if flowers then
         for _, flower in ipairs(flowers:GetChildren()) do
@@ -8982,7 +9557,7 @@ end, 0.8)
 
 local XV3FarmBefore = false
 
-VolcanoTab:AddToggle({
+VT.Race:AddToggle({
     Name = "Auto Drago (V3) - Sea Events",
     Description = "Sails out and farms Terror Sharks / sea events",
     Default = false,
@@ -9009,7 +9584,7 @@ VolcanoTab:AddToggle({
     end
 })
 
-XToggle(VolcanoTab, "Auto Relic Drago Trial [Beta]", "XDragoRelic", function()
+XToggle(VT.Race, "Auto Relic Drago Trial [Beta]", "XDragoRelic", function()
     local map = Workspace:FindFirstChild("Map")
     local trial = map and map:FindFirstChild("DracoTrial")
     if trial then
@@ -9037,7 +9612,7 @@ XToggle(VolcanoTab, "Auto Relic Drago Trial [Beta]", "XDragoRelic", function()
     end
 end, 1.5)
 
-XToggle(VolcanoTab, "Auto Train Drago V4", "XTrainDrago", function()
+XToggle(VT.Race, "Auto Train Drago V4", "XTrainDrago", function()
     local char = GetCharacter()
     local energy = char and char:FindFirstChild("RaceEnergy")
     local transformed = char and char:FindFirstChild("RaceTransformed")
@@ -9055,18 +9630,18 @@ XToggle(VolcanoTab, "Auto Train Drago V4", "XTrainDrago", function()
     end
 end, 0.6)
 
-XToggle(VolcanoTab, "Tween to Drago Trials (Inside Volcano)", "XTpDrago", function()
+XToggle(VT.Race, "Tween to Drago Trials (Inside Volcano)", "XTpDrago", function()
     local island = XPrehistoricIsland()
     local teleport = island and island:FindFirstChild("TrialTeleport")
     if teleport then XTravel(teleport.Position) end
 end, 1)
 
-XToggle(VolcanoTab, "Swap Drago Race (Buy)", "XBuyDrago", function()
+XToggle(VT.Race, "Swap Drago Race (Buy)", "XBuyDrago", function()
     XTravel(Vector3.new(5814.4272, 1208.3268, 884.5786))
     XDragonQuest("DragonRace")
 end, 2)
 
-XToggle(VolcanoTab, "Upgrade Dragon Talon With Uzoth", "XDTUzoth", function()
+XToggle(VT.Race, "Upgrade Dragon Talon With Uzoth", "XDTUzoth", function()
     XTravel(Vector3.new(5661.8901, 1211.3191, 864.8367))
     local remote = XNetRemote("RF/InteractDragonQuest")
     if remote then
@@ -9074,9 +9649,9 @@ XToggle(VolcanoTab, "Upgrade Dragon Talon With Uzoth", "XDTUzoth", function()
     end
 end, 2)
 
-VolcanoTab:AddSection("Dojo Quest")
+VT.Quests:AddSection("Dojo Quest")
 
-XButton(VolcanoTab, "Teleport To Dragon Dojo", function()
+XButton(VT.Quests, "Teleport To Dragon Dojo", function()
     pcall(function() CommF:InvokeServer("requestEntrance", Vector3.new(5661.5322, 1013.0908, -334.9650)) end)
     XTravel(Vector3.new(5814.4272, 1208.3268, 884.5786))
 end)
@@ -9170,14 +9745,14 @@ local function XDojoTrainTick()
     XDragonQuest("Start")
 end
 
-XToggle(VolcanoTab, "Auto Dojo Trainer (Complete Quests)", "XDojoTrain", XDojoTrainTick, 1.5)
+XToggle(VT.Quests, "Auto Dojo Trainer (Complete Quests)", "XDojoTrain", XDojoTrainTick, 1.5)
 
-XToggle(VolcanoTab, "Auto Dragon Hunter (Hydra/Venomous)", "XDragonHunter", XDragonHunterTick, 0.8)
+XToggle(VT.Quests, "Auto Dragon Hunter (Hydra/Venomous)", "XDragonHunter", XDragonHunterTick, 0.8)
 
 --========================================================--
 --  Travel & World
 --========================================================--
-local TravelTab = Window:MakeTab({"Travel & World", "globe"})
+local TravelTab = VT.Travel
 
 TravelTab:AddSection("Worlds")
 
@@ -9304,7 +9879,7 @@ end, 0.5)
 --========================================================--
 --  PvP & Player
 --========================================================--
-local PvpTab = Window:MakeTab({"PvP & Player", "crosshairs"})
+local PvpTab = VT.PvP
 
 PvpTab:AddSection("Players")
 
@@ -9331,7 +9906,7 @@ XPlayerDropdown = PvpTab:AddDropdown({
 
 XButton(PvpTab, "Refresh Player List", function()
     pcall(function()
-        XPlayerDropdown:Refresh(XPlayerNames(), true)
+        XPlayerDropdown:Set(XPlayerNames(), true)
     end)
 end)
 
@@ -9398,10 +9973,12 @@ end, 0.15)
 
 PvpTab:AddSection("Speed / Jump")
 
-PvpTab:AddTextBox({
-    Title = "WalkSpeed Value",
-    Default = "30",
-    PlaceholderText = "30",
+PvpTab:AddSlider({
+    Name = "Walkspeed",
+    Min = 1,
+    Max = 400,
+    Default = 30,
+    Increase = 1,
     Callback = function(Value)
         local num = tonumber(Value)
         if num and num > 0 then _G.XWalkSpeedValue = num end
@@ -9413,10 +9990,12 @@ XToggle(PvpTab, "Set WalkSpeed", "XWalkSpeed", function()
     if hum then hum.WalkSpeed = tonumber(_G.XWalkSpeedValue) or 30 end
 end, 0.1)
 
-PvpTab:AddTextBox({
-    Title = "JumpPower Value",
-    Default = "50",
-    PlaceholderText = "50",
+PvpTab:AddSlider({
+    Name = "Select Jump Power",
+    Min = 50,
+    Max = 500,
+    Default = 50,
+    Increase = 1,
     Callback = function(Value)
         local num = tonumber(Value)
         if num and num > 0 then _G.XJumpPowerValue = num end
@@ -9603,11 +10182,11 @@ end)
 --========================================================--
 --  Server & GUI
 --========================================================--
-local ServerTab = Window:MakeTab({"Server & GUI", "server"})
+local ServerTab = VT.Misc
 
 ServerTab:AddSection("Server Functions")
 
-XButton(ServerTab, "Redeem All Codes", function()
+_G.XRedeemAllCodes = function()
     local redeem = Remotes:FindFirstChild("Redeem")
     if not redeem then
         XNotify("Codes", "Redeem remote not found.")
@@ -9640,7 +10219,17 @@ XButton(ServerTab, "Redeem All Codes", function()
         end
         XNotify("Codes", "Tried all codes.")
     end)
-end, "Attempts every known working code")
+end
+
+XButton(ServerTab, "Redeem All Codes", function() _G.XRedeemAllCodes() end, "Attempts every known working code")
+
+XToggle(ServerTab, "Auto Redeem Codes", "XAutoRedeem", function()
+    if _G.__XCodesDone then return end
+    _G.__XCodesDone = true
+    _G.XRedeemAllCodes()
+end, 5, "Redeems every known code once when switched on", function()
+    _G.__XCodesDone = false
+end)
 
 ServerTab:AddSection("Player GUI")
 
@@ -9924,7 +10513,7 @@ local function LoadRemainingFeatures()
     --====================================================--
     --  Settings: No Clip / Tween speed
     --====================================================--
-    SettingsTab:AddSection("Movement / Tween")
+    VT.Misc:AddSection("Movement / Tween")
 
     local function ApplyNoClip(on)
         local char = GetCharacter()
@@ -9950,7 +10539,7 @@ local function LoadRemainingFeatures()
         end
     end
 
-    SettingsTab:AddToggle({
+    VT.Misc:AddToggle({
         Name = "No Clip (BodyClip)",
         Description = "Walk through walls. Turn off to restore collisions.",
         Default = false,
@@ -9970,12 +10559,12 @@ local function LoadRemainingFeatures()
         end
     })
 
-    SettingsTab:AddSlider({
+    VT.Misc:AddSlider({
         Name = "Tween Speed",
         Description = "Same smooth TravelTo speed used by every feature",
         Default = 220,
-        Min = 100,
-        Max = 600,
+        Min = 1,
+        Max = 500,
         Callback = function(Value)
             _G.TravelSpeed = Value
         end
@@ -9984,19 +10573,33 @@ local function LoadRemainingFeatures()
     --====================================================--
     --  Farm: Mastery + collect + world raids
     --====================================================--
-    FarmTab:AddSection("Mastery Farm")
+    VT.Farm:AddSection("Mastery Farm")
 
     _G.XMasteryWeapon = _G.XMasteryWeapon or "Sword"
     _G.XFruitSkills = _G.XFruitSkills or {
         Z = false, X = false, C = false, V = false, F = false,
     }
 
-    FarmTab:AddDropdown({
+    VT.Farm:AddDropdown({
         Name = "Select Mastery Weapon",
         Options = {"Sword", "Gun", "Blox Fruit", "Melee"},
         Default = "Sword",
         Callback = function(Value)
             _G.XMasteryWeapon = Value
+        end
+    })
+
+    _G.XMasteryHealth = _G.XMasteryHealth or 1
+
+    VT.Farm:AddSlider({
+        Name = "Enemy Health %",
+        Description = "Only attack mastery mobs that are above this health percentage",
+        Min = 1,
+        Max = 100,
+        Default = tonumber(_G.XMasteryHealth) or 1,
+        Increase = 1,
+        Callback = function(Value)
+            _G.XMasteryHealth = tonumber(Value) or 1
         end
     })
 
@@ -10025,6 +10628,13 @@ local function LoadRemainingFeatures()
         if not MAlive() then return end
         local mob, hrp, dist = NearestEnemy(500)
         if not mob then return end
+        -- Enemy Health % (spec): ignore mobs that are already below the
+        -- chosen percentage so mastery hits always land on full targets.
+        local mobHum = mob:FindFirstChildOfClass("Humanoid")
+        local minPct = tonumber(_G.XMasteryHealth) or 1
+        if mobHum and mobHum.MaxHealth > 0 and minPct > 1 then
+            if (mobHum.Health / mobHum.MaxHealth) * 100 < minPct then return end
+        end
         if dist > 45 then
             MTravel(hrp.Position + Vector3.new(0, _G.HoverHeight or 20, 0))
             return
@@ -10049,7 +10659,7 @@ local function LoadRemainingFeatures()
         end
     end
 
-    MToggle(FarmTab, "Auto Farm Mastery", "XMastery", MasteryAttack, 0.15,
+    MToggle(VT.Farm, "Auto Farm Mastery", "XMastery", MasteryAttack, 0.15,
         "Tweens to the nearest mob and levels the selected weapon")
 
     local swordCache, swordCacheAt = nil, 0
@@ -10086,14 +10696,14 @@ local function LoadRemainingFeatures()
         AttackNearbyEnemies(mob, 8)
     end
 
-    MToggle(FarmTab, "Auto Farm Mastery All Sword", "XMasteryAllSword",
+    MToggle(VT.Farm, "Auto Farm Mastery All Sword", "XMasteryAllSword",
         AllSwordAttack, 0.3,
         "Cycles every sword below 600 mastery")
 
-    FarmTab:AddSection("Mastery Fruit Skills")
+    VT.Farm:AddSection("Mastery Fruit Skills")
 
     local function FruitSkillToggle(label, key)
-        FarmTab:AddToggle({
+        VT.Farm:AddToggle({
             Name = label,
             Default = false,
             Callback = function(Value)
@@ -10107,7 +10717,7 @@ local function LoadRemainingFeatures()
     FruitSkillToggle("Use Fruit Skill V", "V")
     FruitSkillToggle("Use Fruit Skill F", "F")
 
-    FarmTab:AddSection("Collect")
+    VT.Farm:AddSection("Collect")
 
     local function ChestCollectTick()
         local my = MHRP()
@@ -10130,7 +10740,7 @@ local function LoadRemainingFeatures()
         end
     end
 
-    MToggle(FarmTab, "Auto Collect Chest", "XChestCollect", ChestCollectTick,
+    MToggle(VT.Farm, "Auto Collect Chest", "XChestCollect", ChestCollectTick,
         1.2, "Tweens to tagged chests and opens them")
 
     local function BerryCollectTick()
@@ -10154,10 +10764,10 @@ local function LoadRemainingFeatures()
         end
     end
 
-    MToggle(FarmTab, "Auto Collect Berry", "XBerryCollect", BerryCollectTick,
+    MToggle(VT.Farm, "Auto Collect Berry", "XBerryCollect", BerryCollectTick,
         1.2, "Tweens to berry bushes and harvests them")
 
-    FarmTab:AddSection("World Raids")
+    VT.Farm:AddSection("World Raids")
 
     local function FactoryRaidTick()
         if GetWorld() ~= 2 then return end
@@ -10168,7 +10778,7 @@ local function LoadRemainingFeatures()
             MTravel(Vector3.new(448.46756, 199.356781, -441.389252))
         end
     end
-    MToggle(FarmTab, "Auto Factory Raid", "XFactoryRaid", FactoryRaidTick,
+    MToggle(VT.Farm, "Auto Factory Raid", "XFactoryRaid", FactoryRaidTick,
         1.0, "Sea 2 factory core raid")
 
     local function PirateRaidTick()
@@ -10185,17 +10795,17 @@ local function LoadRemainingFeatures()
             KillMobLoop(mob)
         end
     end
-    MToggle(FarmTab, "Auto Pirate Raid", "XPirateRaid", PirateRaidTick,
+    MToggle(VT.Farm, "Auto Pirate Raid", "XPirateRaid", PirateRaidTick,
         1.0, "Sea 3 castle pirate raid")
 
     --====================================================--
     --  Combat: gun aura, auto-click, skill binds
     --====================================================--
-    CombatTab:AddSection("Gun Aura")
+    VT.Misc:AddSection("Gun Aura")
 
     _G.XGunRange = _G.XGunRange or 500
 
-    CombatTab:AddSlider({
+    VT.Misc:AddSlider({
         Name = "Gun Range",
         Default = 500,
         Min = 50,
@@ -10217,7 +10827,7 @@ local function LoadRemainingFeatures()
         end)
     end
 
-    MToggle(CombatTab, "Auto Gun Aura", "XGunAura", GunAuraTick, 0.15,
+    MToggle(VT.Misc, "Auto Gun Aura", "XGunAura", GunAuraTick, 0.15,
         "Fires ShootGunEvent at the nearest target in Gun Range")
 
     local function AutoClickGunTick()
@@ -10235,10 +10845,10 @@ local function LoadRemainingFeatures()
         end)
     end
 
-    MToggle(CombatTab, "Auto Click when holding gun (2s)", "XAutoClickGun",
+    MToggle(VT.Misc, "Auto Click when holding gun (2s)", "XAutoClickGun",
         AutoClickGunTick, 0.1, "Clicks once every 2 seconds while a tool is held")
 
-    CombatTab:AddSection("Auto Skills")
+    VT.Misc:AddSection("Auto Skills")
 
     local function AutoSkillTick(weapon, key, range)
         if not MAlive() then return end
@@ -10252,7 +10862,7 @@ local function LoadRemainingFeatures()
     end
 
     local function AddAutoSkill(name, flag, weapon, key)
-        MToggle(CombatTab, name, flag, function()
+        MToggle(VT.Misc, name, flag, function()
             AutoSkillTick(weapon, key, 70)
         end, 1.0, "Equips " .. weapon .. " and casts " .. key)
     end
@@ -10273,7 +10883,7 @@ local function LoadRemainingFeatures()
     --====================================================--
     --  Quests & Items: Saber, Soul Reaper, Pray, Luck
     --====================================================--
-    QuestsTab:AddSection("Item Quests (extra)")
+    VT.Quests:AddSection("Item Quests (extra)")
 
     local function SaberTick()
         if GetWorld() ~= 1 then return end
@@ -10407,7 +11017,7 @@ local function LoadRemainingFeatures()
         end
     end
 
-    MToggle(QuestsTab, "Auto Saber Quest", "XAutoSaber", SaberTick, 1.2,
+    MToggle(VT.Quests, "Auto Saber Quest", "XAutoSaber", SaberTick, 1.2,
         "Runs the level 200 Saber quest with tween travel")
 
     local function SoulReaperTick()
@@ -10424,7 +11034,7 @@ local function LoadRemainingFeatures()
         end
     end
 
-    MToggle(QuestsTab, "Auto Soul Reaper", "XSoulReaper", SoulReaperTick, 1.0,
+    MToggle(VT.Quests, "Auto Soul Reaper", "XSoulReaper", SoulReaperTick, 1.0,
         "Buys Hallow Essence and kills the Soul Reaper")
 
     local function PrayTick()
@@ -10437,7 +11047,7 @@ local function LoadRemainingFeatures()
             task.wait(1)
         end
     end
-    MToggle(QuestsTab, "Auto Pray", "XPray", PrayTick, 1.0,
+    MToggle(VT.Quests, "Auto Pray", "XPray", PrayTick, 1.0,
         "Tweens to the gravestone and prays")
 
     local function TryLuckTick()
@@ -10450,10 +11060,10 @@ local function LoadRemainingFeatures()
             task.wait(1)
         end
     end
-    MToggle(QuestsTab, "Auto Try Luck", "XTryLuck", TryLuckTick, 1.0,
+    MToggle(VT.Quests, "Auto Try Luck", "XTryLuck", TryLuckTick, 1.0,
         "Tweens to the gravestone and tries your luck")
 
-    QuestsTab:AddToggle({
+    VT.Quests:AddToggle({
         Name = "Trade Bone",
         Description = "Keeps buying the 1 bone / 1 beli trade",
         Default = false,
@@ -10473,7 +11083,7 @@ local function LoadRemainingFeatures()
     --====================================================--
     --  Server: Spam Join (reference "Spam Join")
     --====================================================--
-    StatusTab:AddToggle({
+    VT.Status:AddToggle({
         Name = "Spam Join",
         Description = "Keeps joining the JobId entered in Input Job Id",
         Default = false,
@@ -10499,9 +11109,9 @@ local function LoadRemainingFeatures()
     --====================================================--
     --  Server & GUI: graphics / performance
     --====================================================--
-    ServerTab:AddSection("Performance / Visuals")
+    VT.Misc:AddSection("Performance / Visuals")
 
-    ServerTab:AddButton({
+    VT.Misc:AddButton({
         Name = "Fast Mode (Low Graphics)",
         Callback = function()
             task.spawn(function()
@@ -10517,7 +11127,7 @@ local function LoadRemainingFeatures()
         end
     })
 
-    ServerTab:AddButton({
+    VT.Misc:AddButton({
         Name = "Low CPU Mode",
         Callback = function()
             pcall(function()
@@ -10544,7 +11154,28 @@ local function LoadRemainingFeatures()
         end
     })
 
-    ServerTab:AddButton({
+    VT.Misc:AddToggle({
+        Name = "Auto Remove Fog",
+        Default = false,
+        Callback = function(Value)
+            _G.AutoRemoveFog = Value
+            if not Value then return end
+            task.spawn(function()
+                while _G.AutoRemoveFog do
+                    pcall(function()
+                        for _, name in ipairs({"LightingLayers", "SeaTerrorCC", "FantasySky"}) do
+                            local obj = Lighting:FindFirstChild(name)
+                            if obj then obj:Destroy() end
+                        end
+                        Lighting.FogEnd = 1e9
+                    end)
+                    task.wait(2)
+                end
+            end)
+        end
+    })
+
+    VT.Misc:AddButton({
         Name = "Remove Sky Fog",
         Callback = function()
             pcall(function()
@@ -10558,7 +11189,7 @@ local function LoadRemainingFeatures()
         end
     })
 
-    ServerTab:AddToggle({
+    VT.Misc:AddToggle({
         Name = "RTX Mode (Visual)",
         Description = "Darker ambient with long fog distance",
         Default = false,
@@ -10583,7 +11214,7 @@ local function LoadRemainingFeatures()
         end
     })
 
-    ServerTab:AddToggle({
+    VT.Misc:AddToggle({
         Name = "White Screen",
         Description = "Covers the screen in white",
         Default = false,
@@ -10615,6 +11246,627 @@ end
 
 LoadRemainingFeatures()
 
+--========================================================--
+--  SPEC COMPLETION LAYER
+--  Adds the controls from the requested GUI design that were
+--  still missing. Every toggle drives a real loop and every
+--  button calls an existing helper / remote, so the new
+--  entries behave like the rest of the hub.
+--========================================================--
+local function VioletSpecExtras()
+    _G.__SpecGen = (_G.__SpecGen or 0) + 1
+    local gen = _G.__SpecGen
+    local Tokens = {}
+
+    local function alive()
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        return char and hum and hum.Health > 0
+    end
+
+    local function hrp()
+        local char = LocalPlayer.Character
+        return char and char:FindFirstChild("HumanoidRootPart")
+    end
+
+    local function notify(title, msg)
+        pcall(function() Notify(title, msg) end)
+    end
+
+    local function move(pos)
+        if pos then pcall(function() TravelTo(pos, nil, true) end) end
+    end
+
+    local function start(key, interval, fn)
+        Tokens[key] = (Tokens[key] or 0) + 1
+        local token = Tokens[key]
+        task.spawn(function()
+            while Tokens[key] == token and _G.__SpecGen == gen do
+                if alive() then pcall(fn) end
+                task.wait(interval or 0.4)
+            end
+        end)
+    end
+
+    local function stop(key)
+        Tokens[key] = nil
+    end
+
+    local function toggle(tab, name, flag, fn, interval, desc, default)
+        tab:AddToggle({
+            Name = name,
+            Description = desc,
+            Default = default == true,
+            Callback = function(Value)
+                _G[flag] = Value
+                if Value then
+                    start(flag, interval or 0.4, fn)
+                else
+                    stop(flag)
+                end
+            end,
+        })
+    end
+
+    local function button(tab, name, fn, desc)
+        tab:AddButton({
+            Name = name,
+            Description = desc,
+            Callback = function()
+                pcall(fn)
+            end,
+        })
+    end
+
+    ----------------------------------------------------------
+    --  FARM - chest + material farming
+    ----------------------------------------------------------
+    VT.Farm:AddSection("Chest Options")
+
+    toggle(VT.Farm, "Stop When Get Items", "XStopWhenItems", function()
+        if not _G.XChestCollect then
+            _G.__SpecToolCount = nil
+            return
+        end
+        local bp = LocalPlayer:FindFirstChild("Backpack")
+        if not bp then return end
+        local count = 0
+        for _, c in ipairs(bp:GetChildren()) do
+            if c:IsA("Tool") then count = count + 1 end
+        end
+        if _G.__SpecToolCount == nil then
+            _G.__SpecToolCount = count
+            return
+        end
+        if count > _G.__SpecToolCount then
+            _G.XChestCollect = false
+            notify("Farm", "Item collected - Auto Collect Chest stopped.")
+        end
+        _G.__SpecToolCount = count
+    end, 1, "Turns Auto Collect Chest off as soon as a new item enters your backpack", true)
+
+    VT.Farm:AddSection("Materials")
+
+    -- Material -> mob names. Selecting a material farms the mobs that
+    -- actually drop it; anything else is treated as a direct mob name.
+    local materialMobs = {
+        ["Leather"] = {"Brute", "Desert Bandit", "Snow Bandit"},
+        ["Scrap Metal"] = {"Military Soldier", "Raider", "Mercenary"},
+        ["Angel Wings"] = {"Royal Squad", "Royal Soldier", "Sky Bandit"},
+        ["Magma Ore"] = {"Military Spy", "Magma Admiral"},
+        ["Fish Tail"] = {"Fishman Warrior", "Fishman Commando"},
+        ["Dragon Scale"] = {"Dragon Crew Archer", "Dragon Crew Warrior"},
+        ["Mystic Droplet"] = {"Water Fighter", "Sea Soldier"},
+        ["Bones"] = {"Skeleton", "Reborn Skeleton"},
+        ["Ectoplasm"] = {"Living Zombie", "Demonic Soul", "Posessed Mummy"},
+        ["Radioactive Material"] = {"Raider", "Mercenary"},
+    }
+
+    local materialOptions = {}
+    local materialSeen = {}
+    local function addMaterial(name)
+        if name and not materialSeen[name] then
+            materialSeen[name] = true
+            materialOptions[#materialOptions + 1] = name
+        end
+    end
+    for _, n in ipairs({
+        "Leather", "Scrap Metal", "Angel Wings", "Magma Ore",
+        "Fish Tail", "Dragon Scale", "Mystic Droplet", "Bones",
+        "Ectoplasm", "Radioactive Material",
+    }) do
+        addMaterial(n)
+    end
+    local enemyFolder = Workspace:FindFirstChild("Enemies")
+    if enemyFolder then
+        for _, e in ipairs(enemyFolder:GetChildren()) do
+            if e:IsA("Model") and e:FindFirstChildOfClass("Humanoid") then
+                addMaterial(e.Name)
+            end
+        end
+    end
+    if #materialOptions == 0 then
+        materialOptions = {"No enemies loaded"}
+    end
+
+    local materialDropdown = VT.Farm:AddDropdown({
+        Name = "Material List",
+        Description = "Mobs whose materials you want to farm",
+        Options = materialOptions,
+        Default = materialOptions[1],
+        Callback = function(Value)
+            _G.SelectedMaterial = Value
+        end,
+    })
+
+    local function buildMaterialOptions()
+        local list, seen = {}, {}
+        local function add(name)
+            if name and not seen[name] then
+                seen[name] = true
+                list[#list + 1] = name
+            end
+        end
+        for name in pairs(materialMobs) do add(name) end
+        for _, n in ipairs(materialOptions) do add(n) end
+        local folder = Workspace:FindFirstChild("Enemies")
+        if folder then
+            for _, e in ipairs(folder:GetChildren()) do
+                if e:IsA("Model") and e:FindFirstChildOfClass("Humanoid") then
+                    add(e.Name)
+                end
+            end
+        end
+        if #list == 0 then list = {"No enemies loaded"} end
+        return list
+    end
+
+    button(VT.Farm, "Refresh Material List", function()
+        local list = buildMaterialOptions()
+        if materialDropdown and materialDropdown.Set then
+            materialDropdown:Set(list, true)
+        end
+        if not materialSeen[_G.SelectedMaterial] and not materialMobs[_G.SelectedMaterial] then
+            _G.SelectedMaterial = list[1]
+        end
+        notify("Materials", "Material list refreshed.")
+    end, "Rebuilds the list from the enemies that are currently loaded")
+
+    local function nearestNamedEnemy(names)
+        if type(names) == "string" then names = {names} end
+        local my = hrp()
+        if not my then return nil, nil end
+        local wanted = {}
+        for _, name in ipairs(names) do
+            if name and name ~= "No enemies loaded" then wanted[name] = true end
+        end
+        local best, bestDist
+        local folders = {}
+        if enemyFolder then folders[#folders + 1] = enemyFolder end
+        folders[#folders + 1] = Workspace
+        for _, folder in ipairs(folders) do
+            if folder then
+                for _, obj in ipairs(folder:GetChildren()) do
+                    if obj:IsA("Model") and wanted[obj.Name] then
+                        local hum = obj:FindFirstChildOfClass("Humanoid")
+                        local root = obj:FindFirstChild("HumanoidRootPart")
+                        if hum and hum.Health > 0 and root then
+                            local d = (root.Position - my.Position).Magnitude
+                            if not bestDist or d < bestDist then
+                                best, bestDist = obj, d
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best, bestDist
+    end
+
+    toggle(VT.Farm, "Auto Farm Material Selected", "XMaterialFarm", function()
+        local selected = _G.SelectedMaterial
+        local names = materialMobs[selected] or {selected}
+        local target, dist = nearestNamedEnemy(names)
+        if not target then return end
+        if dist and dist > 45 then
+            move(target.HumanoidRootPart.Position)
+        else
+            AttackTarget(target)
+            AttackNearbyEnemies(target, 3)
+        end
+    end, 0.4, "Travels to and farms the mobs that drop the selected material", false)
+
+    ----------------------------------------------------------
+    --  STATUS - live dots + uptime + farm activity
+    ----------------------------------------------------------
+    VT.Status:AddSection("Live Status")
+
+    local uptimeParagraph = VT.Status:AddParagraph({
+        Title = "Server Uptime",
+        Text = "00:00:00",
+    })
+    local fruitParagraph = VT.Status:AddParagraph({
+        Title = "Devil Fruit Spawn",
+        Text = "Checking...",
+    })
+    local berryParagraph = VT.Status:AddParagraph({
+        Title = "Berries Spawned",
+        Text = "Checking...",
+    })
+    local privateParagraph = VT.Status:AddParagraph({
+        Title = "Private Server",
+        Text = "Checking...",
+    })
+    local farmParagraph = VT.Status:AddParagraph({
+        Title = "Farm Status",
+        Text = "Idle",
+    })
+
+    local uptime = 0
+    local CollectionService = game:GetService("CollectionService")
+
+    local function countGroundFruits()
+        local total = 0
+        local function scan(folder)
+            if not folder then return end
+            for _, obj in ipairs(folder:GetChildren()) do
+                if obj:IsA("Tool") and obj:FindFirstChild("Handle") then
+                    local lname = tostring(obj.Name):lower()
+                    if obj:GetAttribute("OriginalName") or obj.ToolTip == "Blox Fruit"
+                        or lname:find("fruit") then
+                        total = total + 1
+                    end
+                end
+            end
+        end
+        scan(Workspace)
+        scan(Workspace:FindFirstChild("Fruits"))
+        return total
+    end
+
+    local farmFlagLabels = {
+        {"AutoFarmLevel", "Auto Farm Level"},
+        {"AutoFarmNearest", "Auto Farm Nearest"},
+        {"__BossFarmActive", "Boss Farm"},
+        {"XSeaFarm", "Sea Farm"},
+        {"XChestCollect", "Chest Collect"},
+        {"XMaterialFarm", "Material Farm"},
+        {"XMastery", "Mastery Farm"},
+        {"XAutoFishing", "Auto Fishing"},
+    }
+
+    start("SpecStatus", 1, function()
+        -- Prefer the server's own clock (DistributedGameTime = server uptime).
+        local serverTime
+        pcall(function() serverTime = workspace.DistributedGameTime end)
+        uptime = serverTime and math.floor(serverTime) or (uptime + 1)
+        local h = math.floor(uptime / 3600)
+        local m = math.floor((uptime % 3600) / 60)
+        local s = uptime % 60
+        pcall(function()
+            uptimeParagraph:SetDesc(string.format("%02d:%02d:%02d", h, m, s))
+        end)
+
+        local fruits = countGroundFruits()
+        pcall(function()
+            if fruits > 0 then
+                fruitParagraph:SetDesc("\240\159\159\162 Spawned (" .. fruits .. ")")
+            else
+                fruitParagraph:SetDesc("\240\159\148\180 Not spawned")
+            end
+        end)
+
+        local berries = #CollectionService:GetTagged("BerryBush")
+        pcall(function()
+            if berries > 0 then
+                berryParagraph:SetDesc("\240\159\159\162 Spawned (" .. berries .. ")")
+            else
+                berryParagraph:SetDesc("\240\159\148\180 Not spawned")
+            end
+        end)
+
+        pcall(function()
+            if tostring(game.PrivateServerId or "") ~= "" then
+                privateParagraph:SetDesc("\240\159\159\162 Yes")
+            else
+                privateParagraph:SetDesc("\240\159\148\180 No")
+            end
+        end)
+
+        local active = {}
+        for _, entry in ipairs(farmFlagLabels) do
+            if _G[entry[1]] then active[#active + 1] = entry[2] end
+        end
+        pcall(function()
+            if #active > 0 then
+                farmParagraph:SetDesc(table.concat(active, ", "))
+            else
+                farmParagraph:SetDesc("Idle")
+            end
+        end)
+    end, 1)
+
+    ----------------------------------------------------------
+    --  FISHING - chest catching
+    ----------------------------------------------------------
+    VT.Fishing:AddSection("Extra")
+
+    toggle(VT.Fishing, "Auto Catch Chest", "XFishChest", function()
+        local my = hrp()
+        if not my then return end
+        for _, obj in ipairs(CollectionService:GetTagged("_ChestTagged")) do
+            local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart")
+            if part and part.Parent then
+                if (part.Position - my.Position).Magnitude > 15 then
+                    move(part.Position)
+                else
+                    local prompt = part:FindFirstChildWhichIsA("ProximityPrompt", true)
+                    if prompt then FireProximityPrompt(prompt) end
+                end
+                return
+            end
+        end
+    end, 0.6, "Sails / walks to chests pulled up while fishing and opens them", false)
+
+    ----------------------------------------------------------
+    --  SEA - boat speed slider (spec)
+    ----------------------------------------------------------
+    VT.Sea:AddSection("Boat Speed")
+
+    VT.Sea:AddSlider({
+        Name = "Boat Speed",
+        Description = "MaxSpeed applied by Activate Boat Speed",
+        Min = 1,
+        Max = 400,
+        Default = tonumber(_G.XBoatSpeedValue) or 300,
+        Increase = 1,
+        Callback = function(Value)
+            _G.XBoatSpeedValue = tonumber(Value) or 300
+        end,
+    })
+
+    ----------------------------------------------------------
+    --  PVP - movement + title + aimbot switches
+    ----------------------------------------------------------
+    VT.PvP:AddSection("Movement (spec)")
+
+    VT.PvP:AddToggle({
+        Name = "Infinite Jump",
+        Description = "Allows jumping again while already in the air",
+        Default = false,
+        Callback = function(Value)
+            _G.XInfJump = Value
+        end,
+    })
+
+    if _G.__VioletJumpConn then
+        pcall(function() _G.__VioletJumpConn:Disconnect() end)
+    end
+    _G.__VioletJumpConn = UserInputService.JumpRequest:Connect(function()
+        if not _G.XInfJump then return end
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end)
+
+    VT.PvP:AddSlider({
+        Name = "Dash Speed",
+        Description = "Hold LeftShift to move at this speed",
+        Min = 1,
+        Max = 500,
+        Default = 120,
+        Increase = 10,
+        Callback = function(Value)
+            _G.XDashSpeed = tonumber(Value) or 120
+        end,
+    })
+
+    VT.PvP:AddToggle({
+        Name = "Change Dash Speed",
+        Description = "Applies the Dash Speed value while LeftShift is held",
+        Default = false,
+        Callback = function(Value)
+            _G.XDashChange = Value
+        end,
+    })
+
+    if _G.__VioletDashConn then
+        pcall(function() _G.__VioletDashConn:Disconnect() end)
+    end
+    _G.__VioletDashConn = UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or input.KeyCode ~= Enum.KeyCode.LeftShift then return end
+        if not _G.XDashChange then return end
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            _G.__VioletBaseSpeed = hum.WalkSpeed
+            hum.WalkSpeed = _G.XDashSpeed or 120
+        end
+    end)
+    if _G.__VioletDashUpConn then
+        pcall(function() _G.__VioletDashUpConn:Disconnect() end)
+    end
+    _G.__VioletDashUpConn = UserInputService.InputEnded:Connect(function(input)
+        if input.KeyCode ~= Enum.KeyCode.LeftShift then return end
+        if not _G.__VioletBaseSpeed then return end
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum.WalkSpeed = _G.__VioletBaseSpeed
+        end
+        _G.__VioletBaseSpeed = nil
+    end)
+
+    VT.PvP:AddSection("Title (spec)")
+
+    _G.XVioletTitle = _G.XVioletTitle or "VIOLET HUB"
+
+    VT.PvP:AddTextBox({
+        Name = "Title Name",
+        Description = "Text used by Change Title Name",
+        Default = _G.XVioletTitle,
+        PlaceholderText = "VIOLET HUB",
+        Callback = function(Value)
+            if Value and #Value > 0 then
+                _G.XVioletTitle = Value
+            end
+        end,
+    })
+
+    button(VT.PvP, "Change Title Name", function()
+        if Window and Window.Set then
+            Window:Set(_G.XVioletTitle or "VIOLET HUB")
+        end
+        notify("Title", "Window title updated.")
+    end, "Applies the Title Name to the hub window")
+
+    toggle(VT.PvP, "Auto Change Title", "XAutoTitle", function()
+        if Window and Window.Set then
+            Window:Set(_G.XVioletTitle or "VIOLET HUB")
+        end
+    end, 2, "Keeps the window title set to your custom name", false)
+
+    VT.PvP:AddSection("Aimbot Switches")
+
+    VT.PvP:AddToggle({
+        Name = "Ignore Mobs",
+        Description = "Aimbot Nearest will skip NPC targets",
+        Default = true,
+        Callback = function(Value)
+            _G.XAimIgnoreMobs = Value
+        end,
+    })
+
+    VT.PvP:AddToggle({
+        Name = "Ignore Players",
+        Description = "Aimbot Nearest will skip player targets",
+        Default = false,
+        Callback = function(Value)
+            _G.XAimIgnorePlayers = Value
+        end,
+    })
+
+    local function nearestPlayer(maxDist)
+        local my = hrp()
+        if not my then return nil, nil end
+        local best, bestDist
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and p.Character then
+                local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                local root = p.Character:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and root then
+                    local d = (root.Position - my.Position).Magnitude
+                    if d <= (maxDist or 1000) and (not bestDist or d < bestDist) then
+                        best, bestDist = p.Character, d
+                    end
+                end
+            end
+        end
+        return best, bestDist
+    end
+
+    local function nearestEnemy(maxDist)
+        local my = hrp()
+        if not my then return nil, nil end
+        local best, bestDist
+        local folders = {}
+        if enemyFolder then folders[#folders + 1] = enemyFolder end
+        folders[#folders + 1] = Workspace
+        for _, folder in ipairs(folders) do
+            if folder then
+                for _, obj in ipairs(folder:GetChildren()) do
+                    if obj:IsA("Model") and obj ~= LocalPlayer.Character
+                        and not Players:GetPlayerFromCharacter(obj)
+                        and obj:FindFirstChild("HumanoidRootPart") then
+                        local hum = obj:FindFirstChildOfClass("Humanoid")
+                        if hum and hum.Health > 0 then
+                            local d = (obj.HumanoidRootPart.Position - my.Position).Magnitude
+                            if d <= (maxDist or 300) and (not bestDist or d < bestDist) then
+                                best, bestDist = obj, d
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best, bestDist
+    end
+
+    toggle(VT.PvP, "Aimbot Nearest (Spec)", "XAimNearestSpec", function()
+        local target, dist
+        if not _G.XAimIgnorePlayers then
+            target, dist = nearestPlayer(1000)
+        end
+        if not target and not _G.XAimIgnoreMobs then
+            target, dist = nearestEnemy(300)
+        end
+        if not target then return end
+        if dist and dist > 30 then
+            move(target.HumanoidRootPart.Position)
+        else
+            AttackTarget(target)
+            AttackNearbyEnemies(target, 3)
+        end
+    end, 0.3, "Attacks the nearest allowed target (players and/or mobs)", false)
+
+    ----------------------------------------------------------
+    --  MISC - teams, menus, 30 min rejoin
+    ----------------------------------------------------------
+    VT.Misc:AddSection("Teams")
+
+    button(VT.Misc, "Join Pirate Team", function()
+        CommF:InvokeServer("SetTeam", "Pirates")
+        notify("Team", "Requested Pirate team.")
+    end)
+
+    button(VT.Misc, "Join Marine Team", function()
+        CommF:InvokeServer("SetTeam", "Marines")
+        notify("Team", "Requested Marine team.")
+    end)
+
+    VT.Misc:AddSection("Menus")
+
+    local function openGui(name)
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local main = pg and pg:FindFirstChild("Main")
+        local target = main and main:FindFirstChild(name, true)
+        if target and target:IsA("GuiObject") then
+            target.Visible = true
+            return true
+        end
+        return false
+    end
+
+    button(VT.Misc, "Devil Fruit Shop", function()
+        if not openGui("FruitShop") then
+            pcall(function() CommF:InvokeServer("GetFruits") end)
+        end
+        notify("Shop", "Opened the Devil Fruit shop.")
+    end, "Opens the normal fruit shop")
+
+    button(VT.Misc, "Advance Fruit Shop", function()
+        if not openGui("AdvancedFruitShop") and not openGui("AdvanceFruitShop") then
+            pcall(function() CommF:InvokeServer("GetFruits") end)
+        end
+        notify("Shop", "Opened the Advanced Fruit shop.")
+    end, "Opens the advanced fruit shop")
+
+    VT.Misc:AddSection("Rejoin")
+
+    toggle(VT.Misc, "Auto Rejoin Every 30 Min", "XAutoRejoin30", function()
+        local TeleportService = game:GetService("TeleportService")
+        pcall(function()
+            TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        end)
+    end, 1800, "Rejoins the current place every 30 minutes", false)
+
+    print("[Spec] Requested-design controls added.")
+end
+
+VioletSpecExtras()
+
 -- Start Fast Attack on load (it is enabled by default now). The delay lets
 -- the character finish spawning so the first call has a HumanoidRootPart.
 task.spawn(function()
@@ -10624,10 +11876,11 @@ task.spawn(function()
     end
 end)
 
--- Everything is built: fade the loader away and slide the hub in.
-task.delay(0.45, function()
-    pcall(VioletFinishLoading)
-    task.wait(0.12)
-    pcall(function() VioletSetHubOpen(true) end)
-end)
+-- Everything is built: apply the requested layout, then show the hub
+-- instantly (no start animation).
+do
+    local okSpec, errSpec = pcall(VioletApplySpec)
+    if not okSpec then warn("[VioletHub] Layout error: " .. tostring(errSpec)) end
+end
+pcall(function() VioletSetHubOpen(true, true) end)
 print("[VioletHub] Loaded. Press RightCtrl or the V button to show/hide the menu.")
