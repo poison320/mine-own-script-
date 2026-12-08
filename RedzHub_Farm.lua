@@ -215,9 +215,6 @@ local redzlib = loadstring(libSource)()
 pcall(function() redzlib:SetTheme(_G.VioletHub.Theme) end)
 print("[VioletHub] UI library ready.")
 
--- Loading screen removed: the hub opens instantly.
-local function VioletFinishLoading() end
-
 local Window = redzlib:MakeWindow({
     Title = _G.VioletHub.Name,
     SubTitle = _G.VioletHub.SubTitle,
@@ -268,8 +265,8 @@ local function VioletScaleTarget()
     return VioletBaseScale * (1 + (n - 1) * 0.15)
 end
 if VioletHubScale then
-    -- start slightly small; the loading screen hides this until we open.
-    pcall(function() VioletHubScale.Scale = VioletScaleTarget() * 0.9 end)
+    -- no intro animation: the hub starts at its final size.
+    pcall(function() VioletHubScale.Scale = VioletScaleTarget() end)
 end
 
 local VioletHubOpen = true
@@ -839,13 +836,13 @@ local function VFarm(w)
     local common = {
         VS("Chest"),
         VTog("Auto Collect All Chest", {"Auto Collect Chest"}),
-        VTog("Stop When Get Items"),
+        VTog("Stop When Get Items", nil, nil, true),
         VS("Bosses"),
         VBtn("Update Boss List", {"Refresh Boss List"}),
         VDrop("Boss List", {"Select Boss"}),
         VTog("Auto Kill Boss Selected", {"Auto Farm Selected Boss"}),
         VTog("Auto Farm All Bosses"),
-        VTog("Take Boss Quest"),
+        VTog("Take Boss Quest", nil, nil, true),
         VS("Material"),
         VDrop("Material List"),
         VTog("Auto Farm Material Selected"),
@@ -943,7 +940,7 @@ local function VQuests(w)
         VS("Quest"),
         VTog("Auto Pull Lever Fully"),
         VTog("Auto Citizen Quest"),
-        VTog("Auto Ken V2"),
+        VTog("Auto Ken V2", {"Auto Observation V2"}),
         VTog("Auto Rainbow Haki"),
     }
 end
@@ -963,8 +960,9 @@ local function VFruit(w)
         VSlider("Notification Time", nil, "Seconds the fruit notification stays on screen", 8, 1, 15),
         VTog("Notify When Fruit Spawn", {"Fruit Spawn Notifications"}),
     }
-    if w >= 2 then
-        list[#list + 1] = VS("Raid")
+    list[#list + 1] = VS("Raid")
+    if w == 1 then
+        list[#list + 1] = VPara("Only available in Sea 2 and Sea 3")
     end
     if w == 3 then
         list[#list + 1] = VDrop("Select Chip", {"Select Chip"})
@@ -1076,7 +1074,7 @@ local function VMisc()
     return {
         VS("Settings"),
         VDrop("Farm Mode", {"Farm Method"}),
-        VSlider("Farm Distance", nil, nil, 25, 1, 55),
+        VSlider("Farm Distance", {"Hover Height"}, nil, 20, 1, 55),
         VSlider("Tween Speed", nil, nil, 220, 1, 500),
         VSlider("Bring Mob Distance", nil, nil, 150, 1, 300),
         VTog("Bring Mobs While Farming", {"Bring Mobs"}, nil, true),
@@ -1422,6 +1420,19 @@ local function VioletCreateFallback(key, item, order)
 end
 
 local function VioletApplySpec()
+    -- The hub library lists a tab's items in the order they were added
+    -- (all items share one name). Make every tab honour LayoutOrder so
+    -- sections and controls interleave exactly as the spec lists them.
+    for _, key in ipairs(VioletKeyOrder) do
+        local tab = VioletKeyObj[key]
+        if tab and not VioletPassThrough[key] and tab.Cont then
+            local layout = tab.Cont:FindFirstChildOfClass("UIListLayout")
+            if layout then
+                pcall(function() layout.SortOrder = Enum.SortOrder.LayoutOrder end)
+            end
+        end
+    end
+
     -- Sections first: they are independent of the control moves.
     for key, list in pairs(VioletSpecOrdered) do
         for i, item in ipairs(list) do
@@ -1570,6 +1581,10 @@ SettingsTab:AddToggle({
                     if not _G.__AuraLoopRunning then break end
                     task.wait(0.1)
                 end
+                for _ = 1, 100 do
+                    if type(AuraAttackLoop) == "function" then break end
+                    task.wait(0.2)
+                end
                 if _G.FastAttackEnabled and type(AuraAttackLoop) == "function" then
                     pcall(AuraAttackLoop)
                 end
@@ -1643,8 +1658,8 @@ SettingsTab:AddSlider({
     Name = "Hover Height",
     Description = "Studs above enemies at which you fight",
     Default = 20,
-    Min = 10,
-    Max = 40,
+    Min = 1,
+    Max = 55,
     Callback = function(Value)
         _G.HoverHeight = Value
     end
@@ -1653,7 +1668,7 @@ SettingsTab:AddSlider({
 SettingsTab:AddToggle({
     Name = "Bring Mobs",
     Description = "While farming, pulls nearby mobs directly under you",
-    Default = false,
+    Default = true,
     Callback = function(Value)
         _G.MobBring = Value
         if Value and (_G.AutoFarmLevel or _G.AutoFarmNearest) and type(MobMagnetLoop) == "function" then
@@ -2598,6 +2613,7 @@ local function AttackTarget(target, skipAttackRemote, others)
     -- of RegisterHit. Firing that once damages the whole group; separate
     -- RegisterHit calls only ever hit one NPC.
     if RegisterHitRemote and hitPart then
+        _G.__AuraHits = (_G.__AuraHits or 0) + 1
         local hitList = {}
         if others then
             for _, entry in ipairs(others) do
@@ -2687,12 +2703,18 @@ function AuraAttackLoop()
         -- While the level farm is running, KillTarget already attacks at
         -- AttackDelay. Running both would double the remote spam for no
         -- extra damage, so the aura only works when farming is off.
-        if IsAlive() and not IsCastingSkill()
-            and not _G.AutoFarmLevel and not _G.AutoFarmNearest and not _G.__BossFarmActive then
-            local targets = GetNearbyTargets()
-            if #targets > 0 then
-                AttackNearbyEnemies(targets[1].model, 8)
+        local okTick, errTick = pcall(function()
+            if IsAlive() and not IsCastingSkill()
+                and not _G.AutoFarmLevel and not _G.AutoFarmNearest and not _G.__BossFarmActive then
+                local targets = GetNearbyTargets()
+                if #targets > 0 then
+                    AttackNearbyEnemies(targets[1].model, 8)
+                end
             end
+        end)
+        if not okTick and not _G.__AuraErrShown then
+            _G.__AuraErrShown = true
+            warn("[FastAttack] tick error: " .. tostring(errTick))
         end
         task.wait(math.max(_G.AttackDelay or 0.1, 0.05))
     end
@@ -2710,6 +2732,18 @@ end
 --  player, so hits land without travelling between mobs.
 --========================================================--
 local MobBringRange = 150
+
+VT.Misc:AddSlider({
+    Name = "Bring Mob Distance",
+    Description = "How far away mobs are pulled to you while farming",
+    Min = 1,
+    Max = 300,
+    Default = 150,
+    Increase = 1,
+    Callback = function(Value)
+        MobBringRange = tonumber(Value) or 150
+    end
+})
 
 function MobMagnetLoop()
     if _G.__MobMagnetRunning then return end
@@ -5915,24 +5949,30 @@ local function RedzStatsSetings(stat, amount)
     end)
 end
 
-local StatsValue = 10
+local StatsValue = 1
 
 StatsTab:AddSection("Stats Upgrade")
 
 StatsTab:AddSlider({
     Name = "Stats Value",
-    Default = 10,
-    Min = 0,
-    Max = 1000,
+    Default = 1,
+    Min = 1,
+    Max = 100,
     Callback = function(Value)
         StatsValue = Value
     end
 })
 
+StatsTab:AddToggle({
+    Name = "Auto Stats",
+    Default = false,
+    Callback = function(Value) _G.AutoStatsMaster = Value end
+})
+
 local function SpawnStatLoop(flag, stat)
     task.spawn(function()
         while task.wait(0.1) do
-            if _G[flag] then
+            if _G.AutoStatsMaster and _G[flag] then
                 RedzStatsSetings(stat, StatsValue)
             end
         end
@@ -6748,11 +6788,11 @@ local function XUseSkill(weapon, key)
     XPress(key)
 end
 
-local function XToggle(tab, name, flag, fn, interval, desc, onStop)
+local function XToggle(tab, name, flag, fn, interval, desc, onStop, default)
     tab:AddToggle({
         Name = name,
         Description = desc,
-        Default = false,
+        Default = default == true,
         Callback = function(Value)
             _G[flag] = Value
             if Value then
@@ -7039,7 +7079,7 @@ XToggle(CombatTab, "Auto Active Haki", "XAutoHaki", function()
     if not XHasBuso() then
         pcall(function() CommF:InvokeServer("Buso") end)
     end
-end, 0.5)
+end, 0.5, nil, nil, true)
 
 XToggle(CombatTab, "Auto Active V3", "XAutoV3", function()
     if XCommE then
@@ -7720,14 +7760,18 @@ XButton(QuestsTab, "Buy Legendary Sword", function()
     end)
 end)
 
-XButton(QuestsTab, "Buy True Triple Katana", function()
+XToggle(QuestsTab, "Auto Buy Sword for True Triple Katana", "XAutoTTK", function()
     pcall(function() CommF:InvokeServer("MysteriousMan", "2") end)
-end)
+end, 3)
 
 QuestsTab:AddSection("Item Farming")
 
 XBossToggle(QuestsTab, "Auto Dragon Trident", "XAutoTrident", {"Tide Keeper"},
     Vector3.new(-3795.6423, 105.8888, -11421.3076), nil, "Sea 2 Tide Keeper")
+XBossToggle(QuestsTab, "Auto Kill Darkbeard", "XAutoDarkbeard", {"Darkbeard"},
+    Vector3.new(3677.08, 62.75, -3144.83), nil, "Sea 2 Darkbeard")
+XBossToggle(QuestsTab, "Auto Kill Law", "XAutoKillLaw", {"Order"},
+    Vector3.new(-6217.2, 28.05, -5053.14), nil, "Sea 2 Order (Law) boss")
 XBossToggle(QuestsTab, "Auto Saw Sword", "XAutoSaw", {"The Saw"},
     Vector3.new(-784.8972, 72.4274, 1603.5823), nil)
 XBossToggle(QuestsTab, "Auto Marine Coat", "XMarineCoat", {"Vice Admiral"},
@@ -9173,7 +9217,7 @@ end, 0.5)
 
 VT.Race:AddSection("Upgrade Races V2 / V3")
 
-local function XRaceUpgradeTick(finish)
+local function XRaceUpgradeTick(finish, v2only)
     local alchemist
     pcall(function() alchemist = CommF:InvokeServer("Alchemist", "1") end)
 
@@ -9201,6 +9245,8 @@ local function XRaceUpgradeTick(finish)
         return
     end
 
+    if v2only then return end
+
     local wen
     pcall(function() wen = CommF:InvokeServer("Wenlocktoad", "1") end)
     if wen == 0 then
@@ -9211,6 +9257,16 @@ local function XRaceUpgradeTick(finish)
 end
 
 XToggle(VT.Race, "Auto Upgrade Mink", "XInfMink", function()
+    XRaceUpgradeTick(function()
+        pcall(function() CommF:InvokeServer("Wenlocktoad", "2") end)
+    end)
+end, 1.2)
+
+XToggle(VT.Race, "Auto Race V2", "XRaceV2", function()
+    XRaceUpgradeTick(function() end, true)
+end, 1.2)
+
+XToggle(VT.Race, "Auto Race V3", "XRaceV3", function()
     XRaceUpgradeTick(function()
         pcall(function() CommF:InvokeServer("Wenlocktoad", "2") end)
     end)
@@ -9941,10 +9997,12 @@ end, 0.15)
 
 PvpTab:AddSection("Speed / Jump")
 
-PvpTab:AddTextBox({
-    Title = "WalkSpeed Value",
-    Default = "30",
-    PlaceholderText = "30",
+PvpTab:AddSlider({
+    Name = "Walkspeed",
+    Min = 1,
+    Max = 400,
+    Default = 30,
+    Increase = 1,
     Callback = function(Value)
         local num = tonumber(Value)
         if num and num > 0 then _G.XWalkSpeedValue = num end
@@ -9956,10 +10014,12 @@ XToggle(PvpTab, "Set WalkSpeed", "XWalkSpeed", function()
     if hum then hum.WalkSpeed = tonumber(_G.XWalkSpeedValue) or 30 end
 end, 0.1)
 
-PvpTab:AddTextBox({
-    Title = "JumpPower Value",
-    Default = "50",
-    PlaceholderText = "50",
+PvpTab:AddSlider({
+    Name = "Select Jump Power",
+    Min = 50,
+    Max = 500,
+    Default = 50,
+    Increase = 1,
     Callback = function(Value)
         local num = tonumber(Value)
         if num and num > 0 then _G.XJumpPowerValue = num end
@@ -10150,7 +10210,7 @@ local ServerTab = VT.Misc
 
 ServerTab:AddSection("Server Functions")
 
-XButton(ServerTab, "Redeem All Codes", function()
+_G.XRedeemAllCodes = function()
     local redeem = Remotes:FindFirstChild("Redeem")
     if not redeem then
         XNotify("Codes", "Redeem remote not found.")
@@ -10183,7 +10243,17 @@ XButton(ServerTab, "Redeem All Codes", function()
         end
         XNotify("Codes", "Tried all codes.")
     end)
-end, "Attempts every known working code")
+end
+
+XButton(ServerTab, "Redeem All Codes", function() _G.XRedeemAllCodes() end, "Attempts every known working code")
+
+XToggle(ServerTab, "Auto Redeem Codes", "XAutoRedeem", function()
+    if _G.__XCodesDone then return end
+    _G.__XCodesDone = true
+    _G.XRedeemAllCodes()
+end, 5, "Redeems every known code once when switched on", function()
+    _G.__XCodesDone = false
+end)
 
 ServerTab:AddSection("Player GUI")
 
@@ -10517,8 +10587,8 @@ local function LoadRemainingFeatures()
         Name = "Tween Speed",
         Description = "Same smooth TravelTo speed used by every feature",
         Default = 220,
-        Min = 100,
-        Max = 600,
+        Min = 1,
+        Max = 500,
         Callback = function(Value)
             _G.TravelSpeed = Value
         end
@@ -11105,6 +11175,27 @@ local function LoadRemainingFeatures()
                 end
             end)
             MNotify("Optimization", "Low CPU Mode enabled.")
+        end
+    })
+
+    VT.Misc:AddToggle({
+        Name = "Auto Remove Fog",
+        Default = false,
+        Callback = function(Value)
+            _G.AutoRemoveFog = Value
+            if not Value then return end
+            task.spawn(function()
+                while _G.AutoRemoveFog do
+                    pcall(function()
+                        for _, name in ipairs({"LightingLayers", "SeaTerrorCC", "FantasySky"}) do
+                            local obj = Lighting:FindFirstChild(name)
+                            if obj then obj:Destroy() end
+                        end
+                        Lighting.FogEnd = 1e9
+                    end)
+                    task.wait(2)
+                end
+            end)
         end
     })
 
@@ -11800,19 +11891,50 @@ end
 
 VioletSpecExtras()
 
--- Start Fast Attack on load (it is enabled by default now). The delay lets
--- the character finish spawning so the first call has a HumanoidRootPart.
+-- Start Fast Attack on load (it is enabled by default now) and keep it
+-- alive: if the loop ever dies while the toggle is on, start it again.
 task.spawn(function()
     task.wait(1)
-    if _G.FastAttackEnabled and type(AuraAttackLoop) == "function" then
-        pcall(AuraAttackLoop)
+    while task.wait(2) do
+        if _G.FastAttackEnabled and not _G.__AuraLoopRunning
+            and type(AuraAttackLoop) == "function" then
+            pcall(AuraAttackLoop)
+        end
     end
 end)
 
--- Everything is built: fade the loader away and slide the hub in.
-task.delay(0.45, function()
-    pcall(VioletFinishLoading)
-    task.wait(0.12)
-    pcall(function() VioletSetHubOpen(true) end)
+-- Everything is built: apply the requested layout, then show the hub
+-- instantly (no start animation).
+do
+    local okSpec, errSpec = pcall(VioletApplySpec)
+    if not okSpec then warn("[VioletHub] Layout error: " .. tostring(errSpec)) end
+end
+
+-- Fast Attack is always on at start: force the flag, the toggle and the loop.
+_G.FastAttackEnabled = true
+pcall(function()
+    local rec = VioletFindRecord("Fast Attack")
+    if rec and rec.handle and rec.handle.Set then rec.handle:Set(true) end
 end)
+pcall(function()
+    if type(AuraAttackLoop) == "function" and not _G.__AuraLoopRunning then
+        task.spawn(AuraAttackLoop)
+    end
+end)
+
+-- One-time status report a few seconds after load, so a silent failure
+-- tells you why (on screen and in the console).
+task.spawn(function()
+    task.wait(8)
+    local okT, nearby = pcall(GetNearbyTargets)
+    local text = "enabled=" .. tostring(_G.FastAttackEnabled)
+        .. ", loop=" .. tostring(_G.__AuraLoopRunning == true)
+        .. ", hitRemote=" .. tostring(RegisterHitRemote ~= nil)
+        .. ", hitsSent=" .. tostring(_G.__AuraHits or 0)
+        .. ", enemiesInRange=" .. tostring(okT and #nearby or "error")
+        .. ", farmOn=" .. tostring((_G.AutoFarmLevel or _G.AutoFarmNearest) and true or false)
+    print("[FastAttack] " .. text)
+    pcall(function() Notify("Fast Attack", text) end)
+end)
+pcall(function() VioletSetHubOpen(true, true) end)
 print("[VioletHub] Loaded. Press RightCtrl or the V button to show/hide the menu.")
