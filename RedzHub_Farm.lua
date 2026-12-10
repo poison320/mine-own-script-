@@ -14732,21 +14732,51 @@ local function VioletSpecExtras()
     -- Material -> mob names. Selecting a material farms the mobs that
     -- actually drop it; anything else is treated as a direct mob name.
     local materialMobs = {
-        ["Leather"] = {"Brute", "Desert Bandit", "Snow Bandit"},
-        ["Scrap Metal"] = {"Military Soldier", "Raider", "Mercenary"},
-        ["Angel Wings"] = {"Royal Squad", "Royal Soldier", "Sky Bandit"},
-        ["Magma Ore"] = {"Military Spy", "Magma Admiral"},
-        ["Fish Tail"] = {"Fishman Warrior", "Fishman Commando"},
-        ["Dragon Scale"] = {"Dragon Crew Archer", "Dragon Crew Warrior"},
-        ["Mystic Droplet"] = {"Water Fighter", "Sea Soldier"},
-        ["Bones"] = {"Reborn Skeleton", "Living Zombie", "Demonic Soul", "Posessed Mummy"},
-        -- Sea 2 drops Ectoplasm from the Graveyard mobs; Sea 3 from the
-        -- Haunted Castle mobs.
-        ["Ectoplasm"] = (GetWorld() == 2)
-            and {"Zombie", "Vampire"}
-            or {"Living Zombie", "Demonic Soul", "Posessed Mummy"},
-        ["Radioactive Material"] = {"Raider", "Mercenary"},
+        -- Mob names per material. Only mobs that the sources list as drops are
+        -- here; the farm picks the ones that exist in the sea you are in.
+        ["Yeti Fur"]             = {"Yeti"},
+        ["Leather"]              = {"Pirate", "Brute", "Gladiator",
+                                    "Mercenary", "Marine Captain", "Lab Subordinate",
+                                    "Pirate Millionaire", "Pistol Billionaire", "Jungle Pirate"},
+        ["Scrap Metal"]          = {"Pirate", "Brute", "Gladiator",
+                                    "Mercenary", "Marine Captain", "Lab Subordinate",
+                                    "Pirate Millionaire", "Pistol Billionaire",
+                                    "Forest Pirate", "Jungle Pirate"},
+        ["Magma Ore"]            = {"Military Soldier", "Military Spy", "Magma Admiral", "Lava Pirate"},
+        ["Fish Tail"]            = {"Fishman Warrior", "Fishman Commando", "Fishman Lord"},
+        ["Angel Wings"]          = {"God's Guard", "Shanda", "Royal Squad", "Royal Guard",
+                                    "Royal Soldier", "Wysper", "Thunder God"},
+        ["Radioactive Material"] = {"Factory Staff", "Core"},
+        ["Mystic Droplet"]       = {"Sea Soldier", "Water Fighter"},
+        ["Vampire Fang"]         = {"Vampire"},
+        ["Ectoplasm"]            = {"Ship Deckhand", "Ship Engineer", "Ship Steward", "Ship Officer",
+                                    "Haunted Crew Member", "Ghost Shark", "Cursed Captain"},
+        ["Gunpowder"]            = {"Pistol Billionaire"},
+        ["Mini Tusk"]            = {"Mythological Pirate"},
+        ["Dragon Scale"]         = {"Dragon Crew Warrior", "Dragon Crew Archer"},
+        ["Conjured Cocoa"]       = {"Cocoa Warrior", "Chocolate Bar Battler"},
+        ["Bones"]                = {"Reborn Skeleton", "Living Zombie", "Demonic Soul",
+                                    "Posessed Mummy", "Possessed Mummy",
+                                    "Soul Reaper", "Haunted Crew Member", "Ghost Shark"},
+        ["Demonic Wisp"]         = {"Demonic Soul"},
+        ["Nightmare Catcher"]    = {"Reborn Skeleton", "Living Zombie"},
+        ["Volt Capsule"]         = {"Sea Chanter", "Ocean Prophet"},
     }
+
+    -- A material is listed only when at least one of its mobs spawns in the
+    -- sea (and team path) you are in, using the same level table the farm uses.
+    local function materialHere(name)
+        local mobs = materialMobs[name]
+        if not mobs then return false end
+        local okp, path = pcall(function() return GetQuestPath(GetPlayerData().team) end)
+        if not okp or type(path) ~= "table" then return true end
+        local wanted = {}
+        for _, m in ipairs(mobs) do wanted[string.lower(m)] = true end
+        for _, tier in ipairs(path) do
+            if tier.Enemy and wanted[string.lower(tier.Enemy)] then return true end
+        end
+        return false
+    end
 
     local materialOptions = {}
     local materialSeen = {}
@@ -14757,27 +14787,26 @@ local function VioletSpecExtras()
         end
     end
     for _, n in ipairs({
-        "Leather", "Scrap Metal", "Angel Wings", "Magma Ore",
-        "Fish Tail", "Dragon Scale", "Mystic Droplet", "Bones",
-        "Ectoplasm", "Radioactive Material",
+        -- Sea 1
+        "Yeti Fur", "Angel Wings", "Fish Tail",
+        -- Sea 1 / 2 / 3
+        "Leather", "Scrap Metal", "Magma Ore",
+        -- Sea 2
+        "Radioactive Material", "Mystic Droplet", "Vampire Fang", "Ectoplasm",
+        -- Sea 3
+        "Gunpowder", "Mini Tusk", "Dragon Scale", "Conjured Cocoa",
+        "Bones", "Demonic Wisp", "Nightmare Catcher", "Volt Capsule",
     }) do
-        addMaterial(n)
+        if materialHere(n) then addMaterial(n) end
     end
     local enemyFolder = Workspace:FindFirstChild("Enemies")
-    if enemyFolder then
-        for _, e in ipairs(enemyFolder:GetChildren()) do
-            if e:IsA("Model") and e:FindFirstChildOfClass("Humanoid") then
-                addMaterial(e.Name)
-            end
-        end
-    end
     if #materialOptions == 0 then
-        materialOptions = {"No enemies loaded"}
+        materialOptions = {"No materials in this sea"}
     end
 
     local materialDropdown = VT.Farm:AddDropdown({
         Name = "Material List",
-        Description = "Mobs whose materials you want to farm",
+        Description = "Materials that can be farmed in this sea",
         Options = materialOptions,
         Default = materialOptions[1],
         Callback = function(Value)
@@ -14787,6 +14816,10 @@ local function VioletSpecExtras()
     -- AddDropdown's Default does not fire the Callback, so this was nil and
     -- the material farm always did nothing.
     _G.SelectedMaterial = _G.SelectedMaterial or materialOptions[1]
+    -- A selection left over from another sea is not valid here.
+    if not materialSeen[_G.SelectedMaterial] then
+        _G.SelectedMaterial = materialOptions[1]
+    end
 
     local function buildMaterialOptions()
         local list, seen = {}, {}
@@ -14796,17 +14829,8 @@ local function VioletSpecExtras()
                 list[#list + 1] = name
             end
         end
-        for name in pairs(materialMobs) do add(name) end
         for _, n in ipairs(materialOptions) do add(n) end
-        local folder = Workspace:FindFirstChild("Enemies")
-        if folder then
-            for _, e in ipairs(folder:GetChildren()) do
-                if e:IsA("Model") and e:FindFirstChildOfClass("Humanoid") then
-                    add(e.Name)
-                end
-            end
-        end
-        if #list == 0 then list = {"No enemies loaded"} end
+        if #list == 0 then list = {"No materials in this sea"} end
         return list
     end
 
@@ -14815,11 +14839,11 @@ local function VioletSpecExtras()
         if materialDropdown and materialDropdown.Set then
             materialDropdown:Set(list, true)
         end
-        if not materialSeen[_G.SelectedMaterial] and not materialMobs[_G.SelectedMaterial] then
+        if not materialSeen[_G.SelectedMaterial] then
             _G.SelectedMaterial = list[1]
         end
         notify("Materials", "Material list refreshed.")
-    end, "Rebuilds the list from the enemies that are currently loaded")
+    end, "Rebuilds the list of materials available in this sea")
 
     local function nearestNamedEnemy(names)
         if type(names) == "string" then names = {names} end
@@ -14867,47 +14891,200 @@ local function VioletSpecExtras()
         return best, bestDist
     end
 
+    -- Material farm engine (shared by Auto Farm Material Selected and Auto Farm Ectoplasm).
+    -- Why it did nothing before: mobs only exist on your client while you are
+    -- near their spawn, so with none loaded the old tick simply returned. This
+    -- version flies to the real spawn zones from the level table (island
+    -- entrances + submarine handled like the level farm), then hovers above the
+    -- mob and kills it.
+    local materialTick
+    do
+        local zoneCursor = {}
+        local lastEntrance = 0
+        local lastNote = nil
+
+        local function note(text)
+            if lastNote ~= text then
+                lastNote = text
+                notify("Materials", text)
+            end
+        end
+
+        local function fly(pos, flag)
+            pcall(function()
+                TravelTo(pos, nil, true, function() return not _G[flag] end)
+            end)
+        end
+
+        -- Level-table tiers (current sea / team) whose enemy is one of `names`.
+        local function zonesFor(names)
+            local wanted = {}
+            for _, n in ipairs(names) do wanted[string.lower(n)] = true end
+            local zones = {}
+            local okPath, path = pcall(function()
+                return GetQuestPath(GetPlayerData().team)
+            end)
+            if not okPath or type(path) ~= "table" then return zones end
+            for _, tier in ipairs(path) do
+                if tier.Enemy and wanted[string.lower(tier.Enemy)] then
+                    zones[#zones + 1] = tier
+                end
+            end
+            return zones
+        end
+
+        local function pickZone(zones, myPos)
+            local best, bestDist
+            for _, tier in ipairs(zones) do
+                local p = (tier.Spawns and tier.Spawns[1]) or tier.Spawn
+                if p then
+                    local d = (p - myPos).Magnitude
+                    if not bestDist or d < bestDist then best, bestDist = tier, d end
+                end
+            end
+            return best
+        end
+
+        -- Nothing streamed in: go to the spawn zone and wait for the server to
+        -- load the mobs, patrolling a ring if the first points are empty.
+        local function goToZone(tier, flag)
+            local my = hrp()
+            if not my then return end
+            local points = tier.Spawns
+            if not points or #points == 0 then
+                points = tier.Spawn and {tier.Spawn} or {}
+            end
+            if #points == 0 then return end
+
+            local cursor = zoneCursor[tier.Index] or 1
+            if cursor > #points then cursor = 1 end
+            local point = points[cursor]
+            local dist = (point - my.Position).Magnitude
+
+            if tier.Submerged and dist > 10000 then
+                if type(EnterSubmerged) == "function" then
+                    pcall(EnterSubmerged, tier)
+                end
+                my = hrp()
+                if not my then return end
+                dist = (point - my.Position).Magnitude
+                if dist > 10000 then
+                    note("These mobs are on the Submerged Island - needs the submarine.")
+                    task.wait(1.5)
+                    return
+                end
+            end
+
+            if dist > 120 then
+                if tier.Entrance and dist > 2500 and os.clock() - lastEntrance > 10 then
+                    lastEntrance = os.clock()
+                    pcall(function() CommF:InvokeServer("requestEntrance", tier.Entrance) end)
+                    task.wait(0.8)
+                    my = hrp()
+                    if not my then return end
+                    dist = (point - my.Position).Magnitude
+                end
+                if dist > 120 then
+                    fly(point + Vector3.new(0, 8, 0), flag)
+                end
+            else
+                task.wait(1.0)
+                if cursor >= #points then
+                    local ang = (os.clock() * 0.9) % (math.pi * 2)
+                    zoneCursor[tier.Index] = 1
+                    fly(point + Vector3.new(math.cos(ang) * 130, 8, math.sin(ang) * 130), flag)
+                else
+                    zoneCursor[tier.Index] = cursor + 1
+                end
+            end
+        end
+
+        -- Hover above the mob and hit it until it dies (or the toggle goes off).
+        local function kill(target, flag)
+            local hum = target:FindFirstChildOfClass("Humanoid")
+            local root = target:FindFirstChild("HumanoidRootPart")
+            local char = LocalPlayer.Character
+            local myHum = char and char:FindFirstChildOfClass("Humanoid")
+            if not (hum and root and myHum) then return end
+
+            local height = _G.HoverHeight or 20
+            local delay = math.max(_G.AttackDelay or 0.1, 0.05)
+            pcall(function() EquipWeapon(_G.SelectedWeapon or "Melee") end)
+
+            local oldStand = myHum.PlatformStand
+            myHum.PlatformStand = true
+            SetNoclip(true)
+            local conn = game:GetService("RunService").Heartbeat:Connect(function()
+                local my = hrp()
+                if my and root.Parent then
+                    my.AssemblyLinearVelocity = Vector3.zero
+                    my.CFrame = CFrame.new(root.Position + Vector3.new(0, height, 0))
+                        * (my.CFrame - my.CFrame.Position)
+                end
+            end)
+
+            local t0 = os.clock()
+            while _G[flag] and _G.__SpecGen == gen and alive()
+                and target.Parent and hum.Health > 0 and os.clock() - t0 < 30 do
+                pcall(AttackTarget, target)
+                pcall(AttackNearbyEnemies, target, 3)
+                task.wait(delay)
+            end
+
+            conn:Disconnect()
+            SetNoclip(false)
+            if myHum.Parent then
+                myHum.PlatformStand = oldStand
+                if myHum.Health > 0 then
+                    pcall(function() myHum:ChangeState(Enum.HumanoidStateType.Running) end)
+                end
+            end
+        end
+
+        -- One farm step: kill the nearest loaded mob, otherwise fly to a spawn zone.
+        materialTick = function(flag, names, label)
+            local target, dist = nearestNamedEnemy(names)
+            if target then
+                lastNote = nil
+                local root = target:FindFirstChild("HumanoidRootPart")
+                if root and dist and dist > 60 then
+                    fly(root.Position + Vector3.new(0, _G.HoverHeight or 20, 0), flag)
+                end
+                if _G[flag] then kill(target, flag) end
+                return
+            end
+
+            local my = hrp()
+            if not my then return end
+            local zone = pickZone(zonesFor(names), my.Position)
+            if not zone then
+                note(label .. ": no mob that drops it in this sea.")
+                return
+            end
+            goToZone(zone, flag)
+        end
+    end
+
     toggle(VT.Farm, "Auto Farm Material Selected", "XMaterialFarm", function()
         local selected = _G.SelectedMaterial
-        local names = materialMobs[selected] or {selected}
-        local target, dist = nearestNamedEnemy(names)
-        if not target then return end
-        if dist and dist > 45 then
-            move(target.HumanoidRootPart.Position)
-        else
-            AttackTarget(target)
-            AttackNearbyEnemies(target, 3)
-        end
-    end, 0.4, "Travels to and farms the mobs that drop the selected material", false)
+        if not selected or not materialMobs[selected] then return end
+        materialTick("XMaterialFarm", materialMobs[selected] or {selected}, selected)
+    end, 0.2, "Flies to the spawn zone of the mobs that drop the selected material and farms them", false)
 
     ----------------------------------------------------------
     --  ECTOPLASM (Sea 2)
-    --  Ectoplasm is a drop from Zombie / Vampire on Graveyard
-    --  Island; the Graveyard Quest Giver hands out the matching
-    --  ZombieQuest tiers (see ReplicatedStorage.Quests).
+    --  Dropped by the Cursed Ship mobs (Ship Deckhand / Engineer /
+    --  Steward / Officer), Ghost Shark, Haunted Crew Member and the
+    --  Cursed Captain. Ship Stewards and Deckhands are the best grind.
     ----------------------------------------------------------
-    local function ectoMobs()
-        if GetWorld() == 2 then return {"Zombie", "Vampire"} end
-        return {"Living Zombie", "Demonic Soul", "Posessed Mummy"}
-    end
+    local ectoMobs = {
+        "Ship Deckhand", "Ship Engineer", "Ship Steward", "Ship Officer",
+        "Haunted Crew Member", "Ghost Shark", "Cursed Captain",
+    }
 
     toggle(VT.Farm, "Auto Farm Ectoplasm", "XAutoFarmEctoplasm", function()
-        local target, dist = nearestNamedEnemy(ectoMobs())
-        if not target then
-            -- Nothing streamed in: wait at the Graveyard spawn so the
-            -- server keeps the mobs loaded.
-            if GetWorld() == 2 then
-                move(Vector3.new(-5577.9, 87.6, -782.2))
-            end
-            return
-        end
-        if dist and dist > 45 then
-            move(target.HumanoidRootPart.Position)
-        else
-            AttackTarget(target)
-            AttackNearbyEnemies(target, 3)
-        end
-    end, 0.4, "Farms Zombies/Vampires (Sea 2) for Ectoplasm drops", false)
+        materialTick("XAutoFarmEctoplasm", ectoMobs, "Ectoplasm")
+    end, 0.2, "Farms the Cursed Ship mobs (Sea 2) for Ectoplasm drops", false)
 
     toggle(VT.Farm, "Auto Accept Quest While Farming Ectoplasm", "XAutoAcceptQuestWhileFarmingEctoplasm", function()
         if GetWorld() ~= 2 then return end
@@ -14916,14 +15093,20 @@ local function VioletSpecExtras()
         _G.__XEctoQuestAt = now
         -- A quest already on the tracker means there is nothing to accept.
         if GetQuestInfo() then return end
-        local tier = (XMyLevel() or 0) >= 975 and 2 or 1
+        local lvl = XMyLevel() or 0
+        if lvl < 1250 then return end   -- Cursed Ship quests start at level 1250
+        local quest, tier
+        if lvl >= 1325 then quest, tier = "ShipQuest2", 2
+        elseif lvl >= 1300 then quest, tier = "ShipQuest2", 1
+        elseif lvl >= 1275 then quest, tier = "ShipQuest1", 2
+        else quest, tier = "ShipQuest1", 1 end
         local ok, res = pcall(function()
-            return CommF:InvokeServer("StartQuest", "ZombieQuest", tier)
+            return CommF:InvokeServer("StartQuest", quest, tier)
         end)
         if ok and res == 0 then
-            notify("Ectoplasm", "Accepted ZombieQuest tier " .. tier .. ".")
+            notify("Ectoplasm", "Accepted " .. quest .. " tier " .. tier .. ".")
         end
-    end, 2, "Accepts the Graveyard Quest Giver's Zombie/Vampire quest (Sea 2)", false)
+    end, 2, "Accepts the Cursed Ship quest that matches your level (Sea 2, level 1250+)", false)
 
     ----------------------------------------------------------
     --  SEA 3 UNLOCK (Sea 2)
