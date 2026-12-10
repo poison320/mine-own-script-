@@ -3832,6 +3832,9 @@ local function VSea()
             "Shark", "Piranha", "Terror Shark", "Fish Crew Member",
             "Haunted Crew Member", "Fish Boat", "Leviathan",
         }),
+        VDrop("Select Level Sea", nil, "Sea danger level to farm at (Sea 3). Infinite = keep sailing out", "Lv 1", {
+            "Lv 1", "Lv 2", "Lv 3", "Lv 4", "Lv 5", "Lv 6", "Lv Infinite",
+        }),
         VS("Settings"),
         VSlider("Boat Height", nil, nil, 60, 10, 200),
         VTog("Dodge Sea Beast"),
@@ -9633,6 +9636,7 @@ for _, flag in ipairs({
     "XSeaBeast", "XPGB", "XShark", "XPiranha", "XTerrorShark", "XFishCrew",
     "XHauntedCrew", "XFishBoat", "XSeaGun", "XAutoPressW", "XNoClipShip", "XBoatSpeed",
     "XFrozenTP", "XLeviathan", "XKitsuneFind", "XKitsuneShrine",
+    "XDestroyBoatFar", "XDestroyRocks",
     "XKitsuneEmber", "XKitsuneTrade", "XAutoBuyBait", "XAutoFishing",
     "XFishQuest", "XFishComplete", "XFishSell", "XFishSkill",
     "XFindMirage", "XMirageTween", "XHighestMirage", "XMirageESP",
@@ -9654,6 +9658,10 @@ end
 if _G.__XSeaTween then
     pcall(function() _G.__XSeaTween:Cancel() end)
     _G.__XSeaTween = nil
+end
+if _G.__XSeaFlyConn then
+    pcall(function() _G.__XSeaFlyConn:Disconnect() end)
+    _G.__XSeaFlyConn = nil
 end
 
 local XRun = {}
@@ -10340,13 +10348,46 @@ local function XBoatSeat(boat)
     return boat:FindFirstChild("VehicleSeat") or boat:FindFirstChildWhichIsA("VehicleSeat", true)
 end
 
--- Real boat dealers exist in every sea (dumped Sea 3 has 15 of them). The
--- old hard-coded Sea 1 coordinate is kept only as the last resort.
+-- Everything added for the Sea tab rework lives on this one table so the
+-- module does not use up more local-variable slots (Lua caps them at 200).
+local XSea = {
+    World = (function()
+        local p = game.PlaceId
+        if p == 4442272183 or p == 79091703265657 then return 2 end
+        if p == 7449423635 or p == 100117331123089 then return 3 end
+        return 1
+    end)(),
+    DealerCache = {},
+    -- Sea events that really exist in each sea. EDIT HERE if you find one
+    -- that is missing / should not be listed. Sea 2 has no Terror Shark,
+    -- Haunted Crew or Leviathan.
+    Enemies = {
+        [1] = {"Shark", "Piranha"},
+        [2] = {"Sea Beast", "Pirate Brigade", "Pirate Grand Brigade", "Shark",
+               "Piranha", "Fish Crew Member", "Fish Boat"},
+        [3] = {"Sea Beast", "Pirate Brigade", "Pirate Grand Brigade", "Shark",
+               "Piranha", "Terror Shark", "Fish Crew Member",
+               "Haunted Crew Member", "Fish Boat", "Leviathan"},
+    },
+}
+
+-- Boat dealers ("Dock") exist in every sea. Look in the live NPC folder
+-- first, then in ReplicatedStorage.NPCs (the dock may be streamed out and
+-- not exist in Workspace yet), and remember the last position found so
+-- the farm can still head to the dock afterwards. Returns nil when no
+-- dealer has ever been seen in this sea (never a wrong-sea coordinate).
 local function XBoatDealerPos()
     local my = XHRP()
     local best, bestDist
+    -- Sea 3: always use the dealer at Tiki Outpost. Other seas: closest dealer.
+    local ref = my and my.Position
+    if XSea.World == 3 then
+        local tiki = XLocPos(XIslandLocation("Tiki Outpost"))
+        if tiki then ref = tiki end
+    end
     local containers = {
         Workspace:FindFirstChild("NPCs"),
+        ReplicatedStorage:FindFirstChild("NPCs"),
     }
     for _, container in ipairs(containers) do
         if container then
@@ -10359,7 +10400,7 @@ local function XBoatDealerPos()
                         pos = ok and pivot and pivot.Position or nil
                     end
                     if pos then
-                        local d = my and (pos - my.Position).Magnitude or 0
+                        local d = ref and (pos - ref).Magnitude or 0
                         if not bestDist or d < bestDist then
                             best, bestDist = pos, d
                         end
@@ -10368,7 +10409,13 @@ local function XBoatDealerPos()
             end
         end
     end
-    return best or Vector3.new(-16927.451, 9.086, 433.864)
+    if best then
+        XSea.DealerCache[XSea.World] = best
+        return best
+    end
+    if XSea.DealerCache[XSea.World] then return XSea.DealerCache[XSea.World] end
+    if XSea.World == 1 then return Vector3.new(-16927.451, 9.086, 433.864) end
+    return nil
 end
 
 -- Generic boss farmer: kill it if alive, otherwise tween to its spawn
@@ -10929,12 +10976,10 @@ task.spawn(function()
     end
 end)
 
--- Spec "Enemies" dropdown (Sea tab). Grounded filter over the real event
--- names used by Workspace.SeaBeasts / Workspace.Enemies / Workspace.Boats.
-local function XSeaSpecMatch(n)
-    local sel = _G.VioletSpec_Enemies
-    if not sel or sel == "" or sel == "All" then return true end
-    local s = string.lower(sel)
+-- "Enemies" dropdown (Sea tab) - multi select. Matches the real event names
+-- used by Workspace.SeaBeasts / Workspace.Enemies / Workspace.Boats.
+-- `s` is the lower-cased option, `n` the lower-cased object name.
+function XSea.NameMatches(s, n)
     if s == "sea beast" then return string.find(n, "seabeast") ~= nil or string.find(n, "sea beast") ~= nil end
     if s == "pirate brigade" then
         return string.find(n, "pirate") ~= nil and string.find(n, "brigade") ~= nil
@@ -10953,7 +10998,40 @@ local function XSeaSpecMatch(n)
     if s == "haunted crew member" then return string.find(n, "haunted") ~= nil end
     if s == "fish boat" then return string.find(n, "fishboat") ~= nil or string.find(n, "fish boat") ~= nil end
     if s == "leviathan" then return string.find(n, "leviathan") ~= nil end
-    return true
+    return false
+end
+
+function XSea.Available()
+    return XSea.Enemies[XSea.World] or XSea.Enemies[3]
+end
+
+-- true when the person ticked at least one enemy in the dropdown.
+function XSea.FilterActive()
+    local sel = _G.XSeaEnemySel
+    if type(sel) ~= "table" then return false end
+    for _, v in pairs(sel) do
+        if v then return true end
+    end
+    return false
+end
+
+-- Ticked enemies only; with nothing ticked, every enemy that exists in
+-- the current sea (so Sea 2 never chases a Terror Shark / Leviathan).
+function XSea.Match(n)
+    if XSea.FilterActive() then
+        for k, v in pairs(_G.XSeaEnemySel) do
+            if v and XSea.NameMatches(string.lower(tostring(k)), n) then return true end
+        end
+        return false
+    end
+    for _, opt in ipairs(XSea.Available()) do
+        if XSea.NameMatches(string.lower(opt), n) then return true end
+    end
+    return false
+end
+
+local function XSeaSpecMatch(n)
+    return XSea.Match(n)
 end
 
 local function XIsSeaEventName(n)
@@ -10970,13 +11048,11 @@ local function XSeaWanted(name)
     local n = string.lower(name)
     -- When the Sea tab selector is set to a specific event, only that
     -- event is hunted (this is the control the rebuilt Sea tab shows).
-    if _G.VioletSpec_Enemies ~= nil then
-        if _G.VioletSpec_Enemies ~= "All" then return XSeaSpecMatch(n) end
-    end
+    if XSea.FilterActive() then return XSea.Match(n) end
     -- "Auto Farm Sea" alone is meant to clear every sea event, so treat
     -- every real event name as wanted instead of requiring the hidden
     -- per-event toggles.
-    if _G.XSeaFarm and XIsSeaEventName(n) then return true end
+    if _G.XSeaFarm and XSea.Match(n) then return true end
     if _G.XSeaBeast and (string.find(n, "seabeast") or string.find(n, "sea beast")) then return true end
     if _G.XPGB and string.find(n, "pirate") and string.find(n, "brigade") then return true end
     if _G.XTerrorShark and (string.find(n, "terrorshark") or string.find(n, "terror shark")) then return true end
@@ -11180,6 +11256,7 @@ local function XSeaMoveTo(dest, speed, faceTo)
 end
 
 local function XSeaStopMove()
+    XSea.FlyGoal = nil
     if XSeaActiveTween then
         pcall(function() XSeaActiveTween:Cancel() end)
         XSeaActiveTween = nil
@@ -11191,9 +11268,95 @@ local function XSeaStopMove()
     end
 end
 
+--========================================================--
+--  Fly Boat
+--  While seated, the whole boat is lifted and held in the air (instead
+--  of dropping out of the seat and leaving the boat on the water). Sharks,
+--  piranhas and crews can only hit things on the water surface, so a
+--  hovering boat is never attacked. The boat is driven by us (we own its
+--  physics while seated), moved a little every frame and held still.
+--========================================================--
+function XSea.FlyOn()
+    return _G.VioletSpec_FlyBoat == true
+end
+
+function XSea.Norm(s)
+    return string.lower((tostring(s):gsub("[%s_]", "")))
+end
+
+-- Returns boat, seat when we are sitting in our own boat.
+function XSea.SeatedBoat()
+    local boat = XMyBoat()
+    local seat = boat and XBoatSeat(boat)
+    local hum = GetHumanoid()
+    if seat and hum and hum.SeatPart == seat then return boat, seat end
+    return nil
+end
+
+function XSea.FlyStep(dt)
+    if _G.__ExtrasGen ~= XGen then
+        if XSea.FlyConn then XSea.FlyConn:Disconnect() XSea.FlyConn = nil end
+        return
+    end
+    local goal = XSea.FlyGoal
+    if not goal then XSea.CurSpeed = 0 return end
+    local now = os.clock()
+    if not (XSea.FlyBoat and XSea.FlyBoat.Parent) or now - (XSea.FlyBoatAt or 0) > 0.5 then
+        XSea.FlyBoat = XMyBoat()
+        XSea.FlyBoatAt = now
+    end
+    local boat = XSea.FlyBoat
+    local seat = boat and XBoatSeat(boat)
+    local hum = GetHumanoid()
+    if not (seat and hum and hum.SeatPart == seat) then XSea.CurSpeed = 0 return end
+    dt = math.min(dt, 0.1)
+    local delta = goal - seat.Position
+    local dist = delta.Magnitude
+    -- Speed ramps up gradually (no sudden jump that the server punishes)
+    -- and eases off when close to the goal.
+    local want = math.min(XSea.FlySpeed or 170, math.sqrt(2 * 200 * dist))
+    local cur = XSea.CurSpeed or 0
+    if cur < want then cur = math.min(want, cur + 150 * dt) else cur = want end
+    XSea.CurSpeed = cur
+    local step = cur * dt
+    local move = (dist <= step) and delta or (delta.Unit * step)
+    pcall(function() boat:PivotTo(boat:GetPivot() + move) end)
+    -- Hold still: no drifting, no falling back onto the water.
+    seat.AssemblyLinearVelocity = Vector3.zero
+    seat.AssemblyAngularVelocity = Vector3.zero
+end
+
+-- Boat speed used while driving. Follows the "Boat Speed" slider, capped so
+-- the server does not rubber-band the boat.
+function XSea.DriveSpeed()
+    return math.clamp(tonumber(_G.VioletSpec_BoatSpeed) or tonumber(_G.XBoatSpeedValue) or 250, 20, 400)
+end
+
+-- Lets a blocking TravelTo stop when the sea features are switched off.
+function XSea.TravelAbort()
+    if _G.__ExtrasGen ~= XGen then return true end
+    return not (XRun["XSeaTick"] or _G.XSeaFarm or _G.XSeaGun or _G.XKitsuneFind
+        or _G.XFindMirage or _G.XPreFind)
+end
+
+-- Move the (seated) boat to `goal` at `speed` studs/s and keep it hovering
+-- there until a new goal is set or XSeaStopMove() is called.
+function XSea.FlyTo(goal, speed)
+    XSeaStopMove() -- cancels any HRP tween and clears the old goal
+    XSea.FlyGoal = goal
+    XSea.FlySpeed = speed or 170
+    if not XSea.FlyConn then
+        XSea.FlyConn = game:GetService("RunService").Heartbeat:Connect(XSea.FlyStep)
+        _G.__XSeaFlyConn = XSea.FlyConn
+    end
+end
+
 -- Buy a boat, sit in it, then drive out to the event lane. Works on its
 -- own so the Mirage / Prehistoric "find island" toggles can call it even
 -- when "Auto Start Farm" is off.
+-- With no boat (or, right after "Auto Farm Sea" is switched on, a boat
+-- that is not the selected one) it goes to this sea's boat dealer (the
+-- dock), buys the selected boat there, then sits in it.
 local function XSeaSail()
     if _G.__ExtrasGen ~= XGen then return end
     if not XAlive() then return end
@@ -11201,14 +11364,46 @@ local function XSeaSail()
     if not hrp then return end
 
     local boat = XMyBoat()
-    if not boat then
+    local want = tostring(_G.XSelectedBoat or "Guardian")
+    local needBuy = (boat == nil)
+    if boat and XSea.ForceBuy then
+        if XSea.Norm(boat.Name) == XSea.Norm(want) or (XSea.BuyTries or 0) >= 1 then
+            XSea.ForceBuy = false
+        else
+            needBuy = true
+        end
+    end
+
+    if needBuy then
         local dealer = XBoatDealerPos()
+        if not dealer then
+            if os.clock() - (XSea.DealerWarnAt or 0) > 15 then
+                XSea.DealerWarnAt = os.clock()
+                XNotify("Sea Farm", "No Boat Dealer found in this sea yet. Walk to the dock once and it will be remembered.")
+            end
+            return
+        end
+        local hum = GetHumanoid()
+        if hum and (hum.SeatPart or hum.Sit) then
+            pcall(function() hum.Sit = false end)
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+        end
+        XSeaStopMove()
+        XSea.State = "Going to boat dealer"
         local d = (dealer - hrp.Position).Magnitude
-        XSeaMoveTo(dealer, d <= 90 and 900 or 170)
+        if d > 14 then
+            -- Smooth, speed-limited travel (the old tween crossed the whole
+            -- distance in a few seconds and got rubber-banded back).
+            TravelTo(dealer, nil, true, XSea.TravelAbort)
+            hrp = XHRP()
+            if not hrp then return end
+            d = (dealer - hrp.Position).Magnitude
+        end
         if d <= 14 and os.clock() - XSeaLastBuy > 3 then
             XSeaLastBuy = os.clock()
-            pcall(function() CommF:InvokeServer("BuyBoat", _G.XSelectedBoat or "Guardian") end)
-            XNotify("Sea Farm", "Buying " .. tostring(_G.XSelectedBoat or "Guardian"))
+            XSea.BuyTries = (XSea.BuyTries or 0) + 1
+            pcall(function() CommF:InvokeServer("BuyBoat", want) end)
+            XNotify("Sea Farm", "Buying " .. want)
         end
         return
     end
@@ -11219,12 +11414,19 @@ local function XSeaSail()
     if not hum then return end
 
     if hum.SeatPart ~= seat then
+        XSeaStopMove()
+        XSea.State = "Boarding boat"
         local seatPos = seat.Position + Vector3.new(0, 2, 0)
         local d = (seatPos - hrp.Position).Magnitude
-        XSeaMoveTo(seatPos, d <= 90 and 900 or 170)
+        if d > 12 then
+            TravelTo(seatPos, nil, true, XSea.TravelAbort)
+            hrp = XHRP()
+            if not hrp then return end
+            d = (seatPos - hrp.Position).Magnitude
+        end
         if d <= 12 then
             XSeaSeatSince = XSeaSeatSince or os.clock()
-            if os.clock() - XSeaSeatSince >= 0.6 then
+            if os.clock() - XSeaSeatSince >= 0.2 then
                 -- Standing on a VehicleSeat is not reliable (streaming /
                 -- collision), so sit explicitly like the reference does.
                 pcall(function() seat:Sit(hum) end)
@@ -11241,11 +11443,122 @@ local function XSeaSail()
     -- so sea events have a chance to spawn around us. "Fly Boat" lifts the
     -- hover height to the Boat Height slider instead of skimming the water.
     local sailY = 31
-    if _G.VioletSpec_FlyBoat then
+    local flying = XSea.FlyOn()
+    if flying then
         local water = XWaterTop()
-        sailY = (water or 0) + (tonumber(_G.VioletSpec_BoatHeight) or 60)
+        sailY = (water or 0) + math.max(tonumber(_G.VioletSpec_BoatHeight) or 60, 20)
     end
-    XSeaMoveTo(Vector3.new(-10000000, sailY, 37016.25), 170)
+    -- Drive the BOAT itself (not the character) at a sane speed, heading
+    -- toward the open-sea lane. The goal is always kept ~4000 studs ahead,
+    -- so it keeps sailing until a sea event shows up. Without Fly Boat it
+    -- keeps its current height (stays on the water).
+    -- "Select Level Sea": Lv 1-6 sails until the compass shows that level
+    -- and then holds there (backs off if it overshoots); Infinite never stops.
+    local lane = Vector3.new(-10000000, sailY, 37016.25)
+    local here = seat.Position
+    local dir = Vector3.new(lane.X - here.X, 0, lane.Z - here.Z)
+    dir = (dir.Magnitude > 1) and dir.Unit or Vector3.new(-1, 0, 0)
+    local y = flying and sailY or here.Y
+    local want = XSea.WantLevel()
+    local lvl = want and XSea.DangerLevel() or nil
+    if want and not lvl and XSea.World == 3 and os.clock() - (XSea.LevelWarnAt or 0) > 30 then
+        XSea.LevelWarnAt = os.clock()
+        XNotify("Sea Level", "Could not read the danger level from the compass - sailing without a stop.")
+    end
+    if want and lvl and lvl == want then
+        XSea.State = "Holding at Lv " .. lvl
+        XSea.FlyTo(Vector3.new(here.X, y, here.Z), XSea.DriveSpeed())
+        return
+    end
+    if want and lvl and lvl > want then
+        dir = -dir
+        XSea.State = "Backing out to Lv " .. want .. " (now " .. lvl .. ")"
+    else
+        XSea.State = "Sailing out" .. (lvl and (" (Lv " .. lvl .. ")") or "")
+    end
+    XSea.FlyTo(Vector3.new(here.X + dir.X * 4000, y, here.Z + dir.Z * 4000), XSea.DriveSpeed())
+end
+
+-- Danger level (Sea 3 compass). Read from an attribute if the game exposes
+-- one, otherwise from the HUD compass text. nil = could not be read.
+function XSea.WantLevel()
+    local v = tostring(_G.XDangerSea or "Lv 1")
+    if string.find(string.lower(v), "inf", 1, true) then return nil end
+    return tonumber(string.match(v, "%d+"))
+end
+
+function XSea.DangerLevel()
+    if XSea.World < 3 then return nil end
+    local function fromAttrs(inst)
+        if not inst then return nil end
+        for k, v in pairs(inst:GetAttributes()) do
+            if string.find(string.lower(k), "danger", 1, true) and tonumber(v) then return tonumber(v) end
+        end
+        return nil
+    end
+    local lv = fromAttrs(LocalPlayer) or fromAttrs(Workspace) or fromAttrs(GetCharacter())
+    if lv then return lv end
+    local function parse(text)
+        text = tostring(text or ""):gsub("<[^>]->", "")
+        if string.find(text, "????", 1, true) then return 6 end
+        local n = string.match(text, "[Dd]anger[^%d]*(%d)")
+            or string.match(text, "^%s*(%d)%s*$")
+        return tonumber(n)
+    end
+    local lbl = XSea.LevelLabel
+    if lbl and lbl.Parent then
+        local n = parse(lbl.Text)
+        if n then return n end
+    end
+    if os.clock() - (XSea.LevelScanAt or 0) < 2 then return nil end
+    XSea.LevelScanAt = os.clock()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    for _, d in ipairs(pg:GetDescendants()) do
+        if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible then
+            local nm = string.lower(d.Name)
+            local pn = d.Parent and string.lower(d.Parent.Name) or ""
+            local isDanger = string.find(string.lower(d.Text), "danger", 1, true)
+                or string.find(nm, "danger", 1, true) or string.find(pn, "danger", 1, true)
+                or string.find(nm, "compass", 1, true) or string.find(pn, "compass", 1, true)
+            if isDanger then
+                local n = parse(d.Text)
+                if n then
+                    XSea.LevelLabel = d
+                    return n
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Fight from the hovering boat: stay seated, keep a stand-off distance from
+-- the target (the "Distance From ..." sliders) at Boat Height above the
+-- water. Returns true when the boat is up and the attack code may run.
+function XSea.FlyCombat(target, pos)
+    local boat, seat = XSea.SeatedBoat()
+    if not seat then
+        XSeaSail() -- buys / boards the boat first
+        return false
+    end
+    local water = XWaterTop()
+    local height = math.max(tonumber(_G.VioletSpec_BoatHeight) or 60, 20)
+    local keep = XSeaKeepDist(target.Name) or 100
+    local here = seat.Position
+    local flat = Vector3.new(here.X - pos.X, 0, here.Z - pos.Z)
+    if flat.Magnitude < 1 then flat = Vector3.new(0, 0, 1) end
+    local off = flat.Unit * keep
+    local y = (water or pos.Y) + height
+    XSea.FlyTo(Vector3.new(pos.X + off.X, y, pos.Z + off.Z), XSea.DriveSpeed())
+
+    -- A boat in the air is out of melee reach: it needs ranged attacks.
+    if not (XSeaHasSkills() or _G.XSeaGun or _G.VioletSpec_UseFruit)
+        and os.clock() - (XSea.RangedWarnAt or 0) > 20 then
+        XSea.RangedWarnAt = os.clock()
+        XNotify("Fly Boat", "Pick skills, 'Use Gun' or 'Use Fruit': a hovering boat cannot melee.")
+    end
+    return true
 end
 
 local function XSeaUseSkills(target, skillSet)
@@ -11330,9 +11643,7 @@ end
 local function XSeaGunWanted(obj)
     if not obj then return false end
     local n = string.lower(obj.Name)
-    if _G.VioletSpec_Enemies ~= nil and _G.VioletSpec_Enemies ~= "All" then
-        return XSeaSpecMatch(n)
-    end
+    if XSea.FilterActive() then return XSea.Match(n) end
     if string.find(n, "seabeast") or string.find(n, "sea beast") then return true end
     if string.find(n, "leviathan") then return true end
     if string.find(n, "fishboat") or string.find(n, "fish boat") then return true end
@@ -11393,6 +11704,22 @@ function XSeaKeepDist(name)
     return nil
 end
 
+-- Gun M1: with the camera already aimed at the target, also click with the
+-- equipped gun like a normal player (on top of the ShootGunEvent remote).
+function XSea.GunM1(tool)
+    if os.clock() - (XSea.M1At or 0) < 0.12 then return end
+    XSea.M1At = os.clock()
+    if tool then pcall(function() tool:Activate() end) end
+    local cam = Workspace.CurrentCamera
+    if cam then
+        local v = cam.ViewportSize
+        pcall(function()
+            XVIM:SendMouseButtonEvent(v.X / 2, v.Y / 2, 0, true, game, 0)
+            XVIM:SendMouseButtonEvent(v.X / 2, v.Y / 2, 0, false, game, 0)
+        end)
+    end
+end
+
 local function XSeaGunFire(target, dist)
     if not (target and XSeaGunWanted(target)) then return false end
     local range = _G.XSeaGunRange or 600
@@ -11428,6 +11755,7 @@ local function XSeaGunFire(target, dist)
     for _ = 1, 3 do
         pcall(function() shoot:FireServer(part.Position, {part}) end)
     end
+    XSea.GunM1(tool)
     return true
 end
 
@@ -11447,7 +11775,9 @@ local function XSeaGunTick()
     -- If the normal sea tick is already running it owns movement.
     -- Otherwise drive the boat / hover ourselves so this toggle works
     -- on its own.
-    if not XRun["XSeaTick"] then
+    if not XRun["XSeaTick"] and XSea.FlyOn() then
+        XSea.FlyCombat(target, pos)
+    elseif not XRun["XSeaTick"] then
         local hum = GetHumanoid()
         if hum and (hum.SeatPart or hum.Sit) then
             pcall(function() hum.Sit = false end)
@@ -11498,38 +11828,56 @@ local function XSeaTick()
                 local away = here.Position - pos
                 away = Vector3.new(away.X, 0, away.Z)
                 if away.Magnitude < 1 then away = Vector3.new(0, 0, 1) end
-                XSeaMoveTo(here.Position + away.Unit * 900, 700)
+                local runTo = here.Position + away.Unit * 900
+                if XSea.FlyOn() and XSea.SeatedBoat() then
+                    XSea.FlyTo(Vector3.new(runTo.X, here.Position.Y, runTo.Z), 700)
+                else
+                    XSeaMoveTo(runTo, 700)
+                end
             end
             return
         end
     end
-    local hum = GetHumanoid()
-    if hum and (hum.SeatPart or hum.Sit) then
-        pcall(function() hum.Sit = false end)
-        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
-        task.wait(0.1)
-    end
-
-    local skill = XSeaIsSkillTarget(target)
-    local hasSkills = XSeaHasSkills()
-    -- Without skills selected, stay lower so the melee fallback is in
-    -- range instead of hovering just out of reach.
-    local hover = skill and (hasSkills and 60 or 30) or 14
-    -- "Distance From ..." sliders are standoff heights used while fighting
-    -- with ranged attacks. Melee-only targets keep the low hover so the
-    -- M1 fallback is still in reach.
-    local keep = XSeaKeepDist(target.Name)
-    if keep and (skill or _G.XSeaGun) then hover = keep end
-    local dest = pos + Vector3.new(0, hover, 0)
-    local water = XWaterTop()
-    if water then
-        -- Never dip under the sea surface while chasing sharks.
-        local minY = water + (skill and 45 or 14)
-        if dest.Y < minY then
-            dest = Vector3.new(dest.X, minY, dest.Z)
+    -- Fly Boat: stay seated and fight from the hovering boat. Otherwise
+    -- (old behaviour) leave the seat and fly the character to the target.
+    local flying = XSea.FlyOn()
+    XSea.State = "Fighting " .. tostring(target.Name)
+    if flying then
+        if not XSea.FlyCombat(target, pos) then return end
+    else
+        XSea.FlyGoal = nil
+        local hum = GetHumanoid()
+        if hum and (hum.SeatPart or hum.Sit) then
+            pcall(function() hum.Sit = false end)
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+            task.wait(0.1)
         end
     end
-    XSeaMoveTo(dest, 450, pos)
+
+    -- A hovering boat is a ranged platform, so every target is treated
+    -- like a skill target (skills / gun / fruit instead of melee).
+    local skill = XSeaIsSkillTarget(target) or flying
+    local hasSkills = XSeaHasSkills()
+    if not flying then
+        -- Without skills selected, stay lower so the melee fallback is in
+        -- range instead of hovering just out of reach.
+        local hover = skill and (hasSkills and 60 or 30) or 14
+        -- "Distance From ..." sliders are standoff heights used while fighting
+        -- with ranged attacks. Melee-only targets keep the low hover so the
+        -- M1 fallback is still in reach.
+        local keep = XSeaKeepDist(target.Name)
+        if keep and (skill or _G.XSeaGun) then hover = keep end
+        local dest = pos + Vector3.new(0, hover, 0)
+        local water = XWaterTop()
+        if water then
+            -- Never dip under the sea surface while chasing sharks.
+            local minY = water + (skill and 45 or 14)
+            if dest.Y < minY then
+                dest = Vector3.new(dest.X, minY, dest.Z)
+            end
+        end
+        XSeaMoveTo(dest, 450, pos)
+    end
 
     local hrp = XHRP()
     local dist = hrp and (pos - hrp.Position).Magnitude or math.huge
@@ -11582,7 +11930,6 @@ local function XSeaAnyTarget()
     return _G.XSeaFarm or _G.XSeaBeast or _G.XPGB or _G.XShark or _G.XPiranha
         or _G.XTerrorShark or _G.XFishCrew or _G.XHauntedCrew
         or _G.XFishBoat or _G.XLeviathan or _G.XDragoV3 or _G.XSeaGun
-        or _G.VioletSpec_UseFruit
 end
 
 local function XSeaTargetToggle(tab, name, flag, desc)
@@ -11629,7 +11976,7 @@ task.spawn(function()
                 local boat = XMyBoat()
                 parts[#parts + 1] = boat and ("Boat: " .. boat.Name) or "Boat: none"
                 if _G.XSeaFarm or XSeaAnyTarget() then
-                    parts[#parts + 1] = "Running"
+                    parts[#parts + 1] = XSea.State or "Running"
                 else
                     parts[#parts + 1] = "Idle"
                 end
@@ -11663,11 +12010,31 @@ SeaTab:AddDropdown({
     end
 })
 
+-- Multi select: tick one or more sea events. Nothing ticked = every event
+-- that exists in this sea. The list only shows enemies of the current sea
+-- (no Terror Shark / Leviathan / Haunted Crew in Sea 2).
+_G.XSeaEnemySel = {}
+SeaTab:AddDropdown({
+    Name = "Enemies",
+    Description = "Tick the sea events to hunt (empty = all in this sea)",
+    Options = XSea.Available(),
+    Default = {},
+    MultiSelect = true,
+    Callback = function(Value)
+        if type(Value) == "table" then _G.XSeaEnemySel = Value end
+    end
+})
+
 XButton(SeaTab, "Buy Selected Boat", function()
     local boat = _G.XSelectedBoat or "Guardian"
-    XTravel(XBoatDealerPos())
+    local dealerPos = XBoatDealerPos()
+    if not dealerPos then
+        XNotify("Boat Shop", "No Boat Dealer found in this sea yet. Walk to the dock once.")
+        return
+    end
+    XTravel(dealerPos)
     local hrp = XHRP()
-    if hrp and (hrp.Position - XBoatDealerPos()).Magnitude < 15 then
+    if hrp and (hrp.Position - dealerPos).Magnitude < 15 then
         pcall(function() CommF:InvokeServer("BuyBoat", boat) end)
         XNotify("Boat Shop", "Bought " .. boat)
     else
@@ -11718,7 +12085,7 @@ XToggle(SeaTab, "Activate Boat Speed", "XBoatSpeed", function()
     local hum = GetHumanoid()
     local seat = hum and hum.SeatPart
     if seat and seat:IsA("VehicleSeat") then
-        seat.MaxSpeed = tonumber(_G.XBoatSpeedValue) or 300
+        seat.MaxSpeed = tonumber(_G.VioletSpec_BoatSpeed) or tonumber(_G.XBoatSpeedValue) or 300
         seat.Torque = 0.2
         seat.TurnSpeed = 5
     end
@@ -11744,10 +12111,178 @@ local function XSeaFarmTick()
     XSeaSail()
 end
 
-XToggle(SeaTab, "Auto Start Farm (Sail Out)", "XSeaFarm", XSeaTick, 0.3,
-    "Buys/sits on a boat, sails out and fights the selected sea event", function()
-        if not XSeaAnyTarget() then XSeaStopMove() end
+-- Runs on the shared "XSeaTick" loop (the gun mode checks that key to know
+-- who owns movement, so both must use the same one).
+SeaTab:AddToggle({
+    Name = "Auto Start Farm (Sail Out)",
+    Description = "Goes to the dock, buys the selected boat, sails out and fights the selected sea events",
+    Default = false,
+    Callback = function(Value)
+        _G.XSeaFarm = Value
+        if Value then
+            XSea.ForceBuy = true  -- buy the selected boat at the dock first
+            XSea.BuyTries = 0
+            XStart("XSeaTick", 0.3, XSeaTick)
+        else
+            if not XSeaAnyTarget() then
+                XStop("XSeaTick")
+                XSeaStopMove()
+            end
+        end
+    end
+})
+
+-- Auto Destroy Boat if Far: when the farm is running, we are not in the boat,
+-- there is no sea event to fight and the boat is more than 2000 studs away,
+-- the boat is dropped and the character is reset. The farm then goes to the
+-- dock (Sea 2: nearest dealer, Sea 3: Tiki Outpost), buys a new boat and
+-- carries on. The server has no destroy-boat command, so the old boat is
+-- removed on this client; buying a new one replaces it on the server.
+XSea.FarSince = nil
+function XSea.BoatFarTick()
+    local hrp = XHRP()
+    local boat = XMyBoat()
+    local hum = GetHumanoid()
+    if not (hrp and boat and hum) or hum.SeatPart then
+        XSea.FarSince = nil
+        return
+    end
+    if not (_G.XSeaFarm or XRun["XSeaTick"]) then XSea.FarSince = nil return end
+    -- Never while a sea event is being fought (we fly away from the boat then)
+    if XSeaNearest(nil, _G.XSeaGun and 100000 or 5000) then XSea.FarSince = nil return end
+    local bp = XSeaTargetPos(boat)
+    if bp and (bp - hrp.Position).Magnitude > 2000 then
+        XSea.FarSince = XSea.FarSince or os.clock()
+        if os.clock() - XSea.FarSince >= 3 and os.clock() - (XSea.ResetAt or 0) > 25 then
+            XSea.FarSince = nil
+            XSea.ResetAt = os.clock()
+            XSeaStopMove()
+            pcall(function() boat:Destroy() end)
+            XSea.ForceBuy = false
+            XSea.BuyTries = 0
+            XNotify("Sea Farm", "Boat is over 2000 studs away - resetting to buy a new one.")
+            pcall(function() hum.Health = 0 end)
+        end
+    else
+        XSea.FarSince = nil
+    end
+end
+
+XToggle(SeaTab, "Auto Destroy Boat if Far", "XDestroyBoatFar", XSea.BoatFarTick, 0.5,
+    "If your boat is 2000+ studs away and nothing is being fought: reset, buy a new boat and continue")
+
+-- Auto Destroy Rocks: rocks that appear in the sea block the boat. The boat
+-- is simulated on our client, so switching their collision off here is
+-- enough for it to pass straight through (and it is reversible when the
+-- toggle is turned off). Only runs while sailing / farming so island rocks
+-- near the dock stay solid when you are walking.
+XSea.RockSaved = setmetatable({}, {__mode = "k"})
+XSea.RockLogged = 0
+XSea.RockWords = {"rock", "boulder", "reef", "cliff", "iceberg"}
+function XSea.IsRock(part)
+    local inst, depth = part, 0
+    while inst and inst ~= Workspace and depth < 5 do
+        local n = string.lower(inst.Name)
+        for _, w in ipairs(XSea.RockWords) do
+            if string.find(n, w, 1, true) and not string.find(n, "rocket", 1, true) then
+                return true
+            end
+        end
+        inst = inst.Parent
+        depth = depth + 1
+    end
+    return false
+end
+
+-- Switch off collision for a part (and the rest of its small model).
+function XSea.NoCollide(part)
+    local group = {part}
+    local model = part:FindFirstAncestorOfClass("Model")
+    if model and model ~= Workspace and model ~= GetCharacter() then
+        local desc = model:GetDescendants()
+        if #desc <= 400 then
+            for _, d in ipairs(desc) do
+                if d:IsA("BasePart") then group[#group + 1] = d end
+            end
+        end
+    end
+    for _, p in ipairs(group) do
+        if p.CanCollide and not XSea.RockSaved[p] then
+            XSea.RockSaved[p] = true
+            p.CanCollide = false
+        end
+    end
+    if XSea.RockLogged < 15 then
+        XSea.RockLogged = XSea.RockLogged + 1
+        print("[SeaRocks] no collision: " .. part:GetFullName())
+    end
+end
+
+function XSea.RockTick()
+    local hrp = XHRP()
+    if not hrp then return end
+    local hum = GetHumanoid()
+    local sailing = _G.XSeaFarm or (hum and hum.SeatPart ~= nil)
+        or XSeaActiveTween ~= nil or XSea.FlyGoal ~= nil
+    if not sailing then return end
+    local boat = XMyBoat()
+    local seat = boat and XBoatSeat(boat)
+    local center = (seat and seat.Position) or hrp.Position
+    local ignore = {}
+    local char = GetCharacter()
+    if char then ignore[#ignore + 1] = char end
+    local boats = Workspace:FindFirstChild("Boats")
+    if boats then ignore[#ignore + 1] = boats end
+    for _, nm in ipairs({"Enemies", "SeaBeasts", "Characters"}) do
+        local f = Workspace:FindFirstChild(nm)
+        if f then ignore[#ignore + 1] = f end
+    end
+    local params = OverlapParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = ignore
+    params.MaxParts = 1500
+    -- 1) anything around us that is named like a rock
+    local ok, parts = pcall(function()
+        return Workspace:GetPartBoundsInRadius(center, 900, params)
     end)
+    if ok and parts then
+        for _, p in ipairs(parts) do
+            if p.CanCollide and not XSea.RockSaved[p] and XSea.IsRock(p) then
+                XSea.NoCollide(p)
+            end
+        end
+    end
+    -- 2) anything solid straight ahead of the boat (rocks that are not
+    -- named "rock"), but not near the dock / islands we spawn at
+    local dealer = XSea.DealerCache[XSea.World]
+    if dealer and (dealer - center).Magnitude < 700 then return end
+    local dir
+    if XSea.FlyGoal then
+        local d = XSea.FlyGoal - center
+        if d.Magnitude > 1 then dir = d.Unit end
+    end
+    dir = dir or (seat and seat.CFrame.LookVector) or hrp.CFrame.LookVector
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    rp.FilterDescendantsInstances = ignore
+    for _, h in ipairs({3, 25}) do
+        local res = Workspace:Raycast(center + Vector3.new(0, h, 0), dir * 600, rp)
+        local inst = res and res.Instance
+        if inst and inst:IsA("BasePart") and not inst:IsA("Terrain") and inst.CanCollide then
+            XSea.NoCollide(inst)
+        end
+    end
+end
+
+function XSea.RockRestore()
+    for p in pairs(XSea.RockSaved) do
+        if p.Parent then pcall(function() p.CanCollide = true end) end
+    end
+    table.clear(XSea.RockSaved)
+end
+
+XToggle(SeaTab, "Auto Destroy Rocks", "XDestroyRocks", XSea.RockTick, 0.4,
+    "Rocks (and other solid obstacles) in the sea stop blocking your boat while you farm", XSea.RockRestore)
 
 SeaTab:AddSection("Sea Event Targets")
 
@@ -14732,51 +15267,21 @@ local function VioletSpecExtras()
     -- Material -> mob names. Selecting a material farms the mobs that
     -- actually drop it; anything else is treated as a direct mob name.
     local materialMobs = {
-        -- Mob names per material. Only mobs that the sources list as drops are
-        -- here; the farm picks the ones that exist in the sea you are in.
-        ["Yeti Fur"]             = {"Yeti"},
-        ["Leather"]              = {"Pirate", "Brute", "Gladiator",
-                                    "Mercenary", "Marine Captain", "Lab Subordinate",
-                                    "Pirate Millionaire", "Pistol Billionaire", "Jungle Pirate"},
-        ["Scrap Metal"]          = {"Pirate", "Brute", "Gladiator",
-                                    "Mercenary", "Marine Captain", "Lab Subordinate",
-                                    "Pirate Millionaire", "Pistol Billionaire",
-                                    "Forest Pirate", "Jungle Pirate"},
-        ["Magma Ore"]            = {"Military Soldier", "Military Spy", "Magma Admiral", "Lava Pirate"},
-        ["Fish Tail"]            = {"Fishman Warrior", "Fishman Commando", "Fishman Lord"},
-        ["Angel Wings"]          = {"God's Guard", "Shanda", "Royal Squad", "Royal Guard",
-                                    "Royal Soldier", "Wysper", "Thunder God"},
-        ["Radioactive Material"] = {"Factory Staff", "Core"},
-        ["Mystic Droplet"]       = {"Sea Soldier", "Water Fighter"},
-        ["Vampire Fang"]         = {"Vampire"},
-        ["Ectoplasm"]            = {"Ship Deckhand", "Ship Engineer", "Ship Steward", "Ship Officer",
-                                    "Haunted Crew Member", "Ghost Shark", "Cursed Captain"},
-        ["Gunpowder"]            = {"Pistol Billionaire"},
-        ["Mini Tusk"]            = {"Mythological Pirate"},
-        ["Dragon Scale"]         = {"Dragon Crew Warrior", "Dragon Crew Archer"},
-        ["Conjured Cocoa"]       = {"Cocoa Warrior", "Chocolate Bar Battler"},
-        ["Bones"]                = {"Reborn Skeleton", "Living Zombie", "Demonic Soul",
-                                    "Posessed Mummy", "Possessed Mummy",
-                                    "Soul Reaper", "Haunted Crew Member", "Ghost Shark"},
-        ["Demonic Wisp"]         = {"Demonic Soul"},
-        ["Nightmare Catcher"]    = {"Reborn Skeleton", "Living Zombie"},
-        ["Volt Capsule"]         = {"Sea Chanter", "Ocean Prophet"},
+        ["Leather"] = {"Brute", "Desert Bandit", "Snow Bandit"},
+        ["Scrap Metal"] = {"Military Soldier", "Raider", "Mercenary"},
+        ["Angel Wings"] = {"Royal Squad", "Royal Soldier", "Sky Bandit"},
+        ["Magma Ore"] = {"Military Spy", "Magma Admiral"},
+        ["Fish Tail"] = {"Fishman Warrior", "Fishman Commando"},
+        ["Dragon Scale"] = {"Dragon Crew Archer", "Dragon Crew Warrior"},
+        ["Mystic Droplet"] = {"Water Fighter", "Sea Soldier"},
+        ["Bones"] = {"Reborn Skeleton", "Living Zombie", "Demonic Soul", "Posessed Mummy"},
+        -- Sea 2 drops Ectoplasm from the Graveyard mobs; Sea 3 from the
+        -- Haunted Castle mobs.
+        ["Ectoplasm"] = (GetWorld() == 2)
+            and {"Zombie", "Vampire"}
+            or {"Living Zombie", "Demonic Soul", "Posessed Mummy"},
+        ["Radioactive Material"] = {"Raider", "Mercenary"},
     }
-
-    -- A material is listed only when at least one of its mobs spawns in the
-    -- sea (and team path) you are in, using the same level table the farm uses.
-    local function materialHere(name)
-        local mobs = materialMobs[name]
-        if not mobs then return false end
-        local okp, path = pcall(function() return GetQuestPath(GetPlayerData().team) end)
-        if not okp or type(path) ~= "table" then return true end
-        local wanted = {}
-        for _, m in ipairs(mobs) do wanted[string.lower(m)] = true end
-        for _, tier in ipairs(path) do
-            if tier.Enemy and wanted[string.lower(tier.Enemy)] then return true end
-        end
-        return false
-    end
 
     local materialOptions = {}
     local materialSeen = {}
@@ -14787,26 +15292,27 @@ local function VioletSpecExtras()
         end
     end
     for _, n in ipairs({
-        -- Sea 1
-        "Yeti Fur", "Angel Wings", "Fish Tail",
-        -- Sea 1 / 2 / 3
-        "Leather", "Scrap Metal", "Magma Ore",
-        -- Sea 2
-        "Radioactive Material", "Mystic Droplet", "Vampire Fang", "Ectoplasm",
-        -- Sea 3
-        "Gunpowder", "Mini Tusk", "Dragon Scale", "Conjured Cocoa",
-        "Bones", "Demonic Wisp", "Nightmare Catcher", "Volt Capsule",
+        "Leather", "Scrap Metal", "Angel Wings", "Magma Ore",
+        "Fish Tail", "Dragon Scale", "Mystic Droplet", "Bones",
+        "Ectoplasm", "Radioactive Material",
     }) do
-        if materialHere(n) then addMaterial(n) end
+        addMaterial(n)
     end
     local enemyFolder = Workspace:FindFirstChild("Enemies")
+    if enemyFolder then
+        for _, e in ipairs(enemyFolder:GetChildren()) do
+            if e:IsA("Model") and e:FindFirstChildOfClass("Humanoid") then
+                addMaterial(e.Name)
+            end
+        end
+    end
     if #materialOptions == 0 then
-        materialOptions = {"No materials in this sea"}
+        materialOptions = {"No enemies loaded"}
     end
 
     local materialDropdown = VT.Farm:AddDropdown({
         Name = "Material List",
-        Description = "Materials that can be farmed in this sea",
+        Description = "Mobs whose materials you want to farm",
         Options = materialOptions,
         Default = materialOptions[1],
         Callback = function(Value)
@@ -14816,10 +15322,6 @@ local function VioletSpecExtras()
     -- AddDropdown's Default does not fire the Callback, so this was nil and
     -- the material farm always did nothing.
     _G.SelectedMaterial = _G.SelectedMaterial or materialOptions[1]
-    -- A selection left over from another sea is not valid here.
-    if not materialSeen[_G.SelectedMaterial] then
-        _G.SelectedMaterial = materialOptions[1]
-    end
 
     local function buildMaterialOptions()
         local list, seen = {}, {}
@@ -14829,8 +15331,17 @@ local function VioletSpecExtras()
                 list[#list + 1] = name
             end
         end
+        for name in pairs(materialMobs) do add(name) end
         for _, n in ipairs(materialOptions) do add(n) end
-        if #list == 0 then list = {"No materials in this sea"} end
+        local folder = Workspace:FindFirstChild("Enemies")
+        if folder then
+            for _, e in ipairs(folder:GetChildren()) do
+                if e:IsA("Model") and e:FindFirstChildOfClass("Humanoid") then
+                    add(e.Name)
+                end
+            end
+        end
+        if #list == 0 then list = {"No enemies loaded"} end
         return list
     end
 
@@ -14839,11 +15350,11 @@ local function VioletSpecExtras()
         if materialDropdown and materialDropdown.Set then
             materialDropdown:Set(list, true)
         end
-        if not materialSeen[_G.SelectedMaterial] then
+        if not materialSeen[_G.SelectedMaterial] and not materialMobs[_G.SelectedMaterial] then
             _G.SelectedMaterial = list[1]
         end
         notify("Materials", "Material list refreshed.")
-    end, "Rebuilds the list of materials available in this sea")
+    end, "Rebuilds the list from the enemies that are currently loaded")
 
     local function nearestNamedEnemy(names)
         if type(names) == "string" then names = {names} end
@@ -14891,200 +15402,47 @@ local function VioletSpecExtras()
         return best, bestDist
     end
 
-    -- Material farm engine (shared by Auto Farm Material Selected and Auto Farm Ectoplasm).
-    -- Why it did nothing before: mobs only exist on your client while you are
-    -- near their spawn, so with none loaded the old tick simply returned. This
-    -- version flies to the real spawn zones from the level table (island
-    -- entrances + submarine handled like the level farm), then hovers above the
-    -- mob and kills it.
-    local materialTick
-    do
-        local zoneCursor = {}
-        local lastEntrance = 0
-        local lastNote = nil
-
-        local function note(text)
-            if lastNote ~= text then
-                lastNote = text
-                notify("Materials", text)
-            end
-        end
-
-        local function fly(pos, flag)
-            pcall(function()
-                TravelTo(pos, nil, true, function() return not _G[flag] end)
-            end)
-        end
-
-        -- Level-table tiers (current sea / team) whose enemy is one of `names`.
-        local function zonesFor(names)
-            local wanted = {}
-            for _, n in ipairs(names) do wanted[string.lower(n)] = true end
-            local zones = {}
-            local okPath, path = pcall(function()
-                return GetQuestPath(GetPlayerData().team)
-            end)
-            if not okPath or type(path) ~= "table" then return zones end
-            for _, tier in ipairs(path) do
-                if tier.Enemy and wanted[string.lower(tier.Enemy)] then
-                    zones[#zones + 1] = tier
-                end
-            end
-            return zones
-        end
-
-        local function pickZone(zones, myPos)
-            local best, bestDist
-            for _, tier in ipairs(zones) do
-                local p = (tier.Spawns and tier.Spawns[1]) or tier.Spawn
-                if p then
-                    local d = (p - myPos).Magnitude
-                    if not bestDist or d < bestDist then best, bestDist = tier, d end
-                end
-            end
-            return best
-        end
-
-        -- Nothing streamed in: go to the spawn zone and wait for the server to
-        -- load the mobs, patrolling a ring if the first points are empty.
-        local function goToZone(tier, flag)
-            local my = hrp()
-            if not my then return end
-            local points = tier.Spawns
-            if not points or #points == 0 then
-                points = tier.Spawn and {tier.Spawn} or {}
-            end
-            if #points == 0 then return end
-
-            local cursor = zoneCursor[tier.Index] or 1
-            if cursor > #points then cursor = 1 end
-            local point = points[cursor]
-            local dist = (point - my.Position).Magnitude
-
-            if tier.Submerged and dist > 10000 then
-                if type(EnterSubmerged) == "function" then
-                    pcall(EnterSubmerged, tier)
-                end
-                my = hrp()
-                if not my then return end
-                dist = (point - my.Position).Magnitude
-                if dist > 10000 then
-                    note("These mobs are on the Submerged Island - needs the submarine.")
-                    task.wait(1.5)
-                    return
-                end
-            end
-
-            if dist > 120 then
-                if tier.Entrance and dist > 2500 and os.clock() - lastEntrance > 10 then
-                    lastEntrance = os.clock()
-                    pcall(function() CommF:InvokeServer("requestEntrance", tier.Entrance) end)
-                    task.wait(0.8)
-                    my = hrp()
-                    if not my then return end
-                    dist = (point - my.Position).Magnitude
-                end
-                if dist > 120 then
-                    fly(point + Vector3.new(0, 8, 0), flag)
-                end
-            else
-                task.wait(1.0)
-                if cursor >= #points then
-                    local ang = (os.clock() * 0.9) % (math.pi * 2)
-                    zoneCursor[tier.Index] = 1
-                    fly(point + Vector3.new(math.cos(ang) * 130, 8, math.sin(ang) * 130), flag)
-                else
-                    zoneCursor[tier.Index] = cursor + 1
-                end
-            end
-        end
-
-        -- Hover above the mob and hit it until it dies (or the toggle goes off).
-        local function kill(target, flag)
-            local hum = target:FindFirstChildOfClass("Humanoid")
-            local root = target:FindFirstChild("HumanoidRootPart")
-            local char = LocalPlayer.Character
-            local myHum = char and char:FindFirstChildOfClass("Humanoid")
-            if not (hum and root and myHum) then return end
-
-            local height = _G.HoverHeight or 20
-            local delay = math.max(_G.AttackDelay or 0.1, 0.05)
-            pcall(function() EquipWeapon(_G.SelectedWeapon or "Melee") end)
-
-            local oldStand = myHum.PlatformStand
-            myHum.PlatformStand = true
-            SetNoclip(true)
-            local conn = game:GetService("RunService").Heartbeat:Connect(function()
-                local my = hrp()
-                if my and root.Parent then
-                    my.AssemblyLinearVelocity = Vector3.zero
-                    my.CFrame = CFrame.new(root.Position + Vector3.new(0, height, 0))
-                        * (my.CFrame - my.CFrame.Position)
-                end
-            end)
-
-            local t0 = os.clock()
-            while _G[flag] and _G.__SpecGen == gen and alive()
-                and target.Parent and hum.Health > 0 and os.clock() - t0 < 30 do
-                pcall(AttackTarget, target)
-                pcall(AttackNearbyEnemies, target, 3)
-                task.wait(delay)
-            end
-
-            conn:Disconnect()
-            SetNoclip(false)
-            if myHum.Parent then
-                myHum.PlatformStand = oldStand
-                if myHum.Health > 0 then
-                    pcall(function() myHum:ChangeState(Enum.HumanoidStateType.Running) end)
-                end
-            end
-        end
-
-        -- One farm step: kill the nearest loaded mob, otherwise fly to a spawn zone.
-        materialTick = function(flag, names, label)
-            local target, dist = nearestNamedEnemy(names)
-            if target then
-                lastNote = nil
-                local root = target:FindFirstChild("HumanoidRootPart")
-                if root and dist and dist > 60 then
-                    fly(root.Position + Vector3.new(0, _G.HoverHeight or 20, 0), flag)
-                end
-                if _G[flag] then kill(target, flag) end
-                return
-            end
-
-            local my = hrp()
-            if not my then return end
-            local zone = pickZone(zonesFor(names), my.Position)
-            if not zone then
-                note(label .. ": no mob that drops it in this sea.")
-                return
-            end
-            goToZone(zone, flag)
-        end
-    end
-
     toggle(VT.Farm, "Auto Farm Material Selected", "XMaterialFarm", function()
         local selected = _G.SelectedMaterial
-        if not selected or not materialMobs[selected] then return end
-        materialTick("XMaterialFarm", materialMobs[selected] or {selected}, selected)
-    end, 0.2, "Flies to the spawn zone of the mobs that drop the selected material and farms them", false)
+        local names = materialMobs[selected] or {selected}
+        local target, dist = nearestNamedEnemy(names)
+        if not target then return end
+        if dist and dist > 45 then
+            move(target.HumanoidRootPart.Position)
+        else
+            AttackTarget(target)
+            AttackNearbyEnemies(target, 3)
+        end
+    end, 0.4, "Travels to and farms the mobs that drop the selected material", false)
 
     ----------------------------------------------------------
     --  ECTOPLASM (Sea 2)
-    --  Dropped by the Cursed Ship mobs (Ship Deckhand / Engineer /
-    --  Steward / Officer), Ghost Shark, Haunted Crew Member and the
-    --  Cursed Captain. Ship Stewards and Deckhands are the best grind.
+    --  Ectoplasm is a drop from Zombie / Vampire on Graveyard
+    --  Island; the Graveyard Quest Giver hands out the matching
+    --  ZombieQuest tiers (see ReplicatedStorage.Quests).
     ----------------------------------------------------------
-    local ectoMobs = {
-        "Ship Deckhand", "Ship Engineer", "Ship Steward", "Ship Officer",
-        "Haunted Crew Member", "Ghost Shark", "Cursed Captain",
-    }
+    local function ectoMobs()
+        if GetWorld() == 2 then return {"Zombie", "Vampire"} end
+        return {"Living Zombie", "Demonic Soul", "Posessed Mummy"}
+    end
 
     toggle(VT.Farm, "Auto Farm Ectoplasm", "XAutoFarmEctoplasm", function()
-        materialTick("XAutoFarmEctoplasm", ectoMobs, "Ectoplasm")
-    end, 0.2, "Farms the Cursed Ship mobs (Sea 2) for Ectoplasm drops", false)
+        local target, dist = nearestNamedEnemy(ectoMobs())
+        if not target then
+            -- Nothing streamed in: wait at the Graveyard spawn so the
+            -- server keeps the mobs loaded.
+            if GetWorld() == 2 then
+                move(Vector3.new(-5577.9, 87.6, -782.2))
+            end
+            return
+        end
+        if dist and dist > 45 then
+            move(target.HumanoidRootPart.Position)
+        else
+            AttackTarget(target)
+            AttackNearbyEnemies(target, 3)
+        end
+    end, 0.4, "Farms Zombies/Vampires (Sea 2) for Ectoplasm drops", false)
 
     toggle(VT.Farm, "Auto Accept Quest While Farming Ectoplasm", "XAutoAcceptQuestWhileFarmingEctoplasm", function()
         if GetWorld() ~= 2 then return end
@@ -15093,20 +15451,14 @@ local function VioletSpecExtras()
         _G.__XEctoQuestAt = now
         -- A quest already on the tracker means there is nothing to accept.
         if GetQuestInfo() then return end
-        local lvl = XMyLevel() or 0
-        if lvl < 1250 then return end   -- Cursed Ship quests start at level 1250
-        local quest, tier
-        if lvl >= 1325 then quest, tier = "ShipQuest2", 2
-        elseif lvl >= 1300 then quest, tier = "ShipQuest2", 1
-        elseif lvl >= 1275 then quest, tier = "ShipQuest1", 2
-        else quest, tier = "ShipQuest1", 1 end
+        local tier = (XMyLevel() or 0) >= 975 and 2 or 1
         local ok, res = pcall(function()
-            return CommF:InvokeServer("StartQuest", quest, tier)
+            return CommF:InvokeServer("StartQuest", "ZombieQuest", tier)
         end)
         if ok and res == 0 then
-            notify("Ectoplasm", "Accepted " .. quest .. " tier " .. tier .. ".")
+            notify("Ectoplasm", "Accepted ZombieQuest tier " .. tier .. ".")
         end
-    end, 2, "Accepts the Cursed Ship quest that matches your level (Sea 2, level 1250+)", false)
+    end, 2, "Accepts the Graveyard Quest Giver's Zombie/Vampire quest (Sea 2)", false)
 
     ----------------------------------------------------------
     --  SEA 3 UNLOCK (Sea 2)
@@ -16053,10 +16405,8 @@ local function VioletSpecExtras()
         })
     end
 
-    unavailable(VT.Sea, "Auto Destroy Boat if Far",
-        "The server exposes no destroy-boat command; the boat is server-owned.")
-    unavailable(VT.Sea, "Auto Destroy Rocks",
-        "Rocks are server-owned map parts; removing them client-side is not replicated.")
+    -- "Auto Destroy Boat if Far" and "Auto Destroy Rocks" are real controls
+    -- now (see the Sea tab in LoadExtras), so no placeholder is added here.
 
     -- "Buy Boat for Farm Sea": real command from the dumps is
     -- CommF_:InvokeServer("BuyBoat", boatName). Keeps a boat available for
